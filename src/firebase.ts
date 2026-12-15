@@ -38,13 +38,60 @@ function createFirestore(): Firestore {
 
 export const db = createFirestore();
 
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.activity',
+  'https://www.googleapis.com/auth/drive.activity.readonly',
+  'https://www.googleapis.com/auth/drive.appdata',
+  'https://www.googleapis.com/auth/drive.apps.readonly',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.install',
+  'https://www.googleapis.com/auth/drive.meet.readonly',
+  'https://www.googleapis.com/auth/drive.metadata',
+  'https://www.googleapis.com/auth/drive.metadata.readonly',
+  'https://www.googleapis.com/auth/drive.photos.readonly',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/drive.scripts',
+] as const;
+
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Cache OAuth access token strictly in memory (never in localStorage/sessionStorage)
+let cachedGoogleAccessToken: string | null = null;
+const tokenListeners = new Set<(token: string | null) => void>();
+
+function setCachedGoogleAccessToken(token: string | null) {
+  cachedGoogleAccessToken = token;
+  tokenListeners.forEach((cb) => cb(token));
+}
+
+export function subscribeGoogleAccessToken(listener: (token: string | null) => void) {
+  tokenListeners.add(listener);
+  return () => {
+    tokenListeners.delete(listener);
+  };
+}
+
+export function getGoogleAccessToken(): string | null {
+  return cachedGoogleAccessToken;
+}
+
+export function clearGoogleAccessToken(): void {
+  setCachedGoogleAccessToken(null);
+}
 
 export async function signInWithGoogle() {
   try {
-    return await signInWithPopup(auth, googleProvider);
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      setCachedGoogleAccessToken(credential.accessToken);
+    }
+    return result;
   } catch (err: unknown) {
     const code = typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
     if (
@@ -61,13 +108,20 @@ export async function signInWithGoogle() {
 
 export async function completeRedirectSignIn() {
   try {
-    await getRedirectResult(auth);
+    const result = await getRedirectResult(auth);
+    if (result) {
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        setCachedGoogleAccessToken(credential.accessToken);
+      }
+    }
   } catch {
     // Ignore stale redirect errors on initial page load
   }
 }
 
 export async function signOutUser() {
+  setCachedGoogleAccessToken(null);
   return signOut(auth);
 }
 

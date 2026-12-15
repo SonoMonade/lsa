@@ -37,13 +37,21 @@ import {
 } from 'lucide-react';
 import {
   auth,
+  clearGoogleAccessToken,
   completeRedirectSignIn,
   db,
+  getGoogleAccessToken,
   handleFirestoreError,
   OperationType,
   signInWithGoogle,
   signOutUser,
+  subscribeGoogleAccessToken,
 } from './firebase';
+import {
+  fetchSharedGoogleCalendarEvents,
+  GoogleCalendarApiError,
+  type GoogleCalendarEvent,
+} from './utils/googleCalendar';
 import type {
   ApsAccessLog,
   ApsCommunication,
@@ -175,6 +183,12 @@ export default function App() {
   const [apsDeadlines, setApsDeadlines] = useState<ApsDeadline[]>([]);
   const [cloudSnapshots, setCloudSnapshots] = useState<CloudSnapshot[]>([]);
 
+  // Shared Google Calendar live state (token kept strictly in memory via firebase.ts)
+  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(() => getGoogleAccessToken());
+  const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
+  const [googleCalLoading, setGoogleCalLoading] = useState(false);
+  const [googleCalError, setGoogleCalError] = useState<string | null>(null);
+
   const closeEnrollmentMode = () => {
     setEnrollmentMode(false);
     if (typeof window !== 'undefined') {
@@ -255,6 +269,13 @@ export default function App() {
     return () => window.removeEventListener('lsa-guest-write-blocked', onGuestWrite);
   }, []);
 
+  // Subscribe to in-memory Google OAuth access token changes
+  useEffect(() => {
+    return subscribeGoogleAccessToken((nextToken) => {
+      setGoogleAccessToken(nextToken);
+    });
+  }, []);
+
   // Auth listener, automatic collective membership & admin verification
   useEffect(() => {
     completeRedirectSignIn();
@@ -263,7 +284,12 @@ export default function App() {
       setAuthReady(true);
       setMemberReady(false);
       setIsAdmin(false);
-      if (!nextUser) return;
+      if (!nextUser) {
+        clearGoogleAccessToken();
+        setGoogleEvents([]);
+        setGoogleCalError(null);
+        return;
+      }
 
       // Signed in with Google -> exit Guest Mode automatically
       setGuestMode(false);
@@ -300,6 +326,38 @@ export default function App() {
     });
     return unsub;
   }, []);
+
+  // Load events from the shared Google Calendar whenever an in-memory access token is active
+  const refreshGoogleCalendar = async (tokenOverride?: string | null) => {
+    const activeToken = tokenOverride ?? googleAccessToken;
+    if (!activeToken) return;
+    setGoogleCalLoading(true);
+    setGoogleCalError(null);
+    try {
+      const items = await fetchSharedGoogleCalendarEvents(activeToken);
+      setGoogleEvents(items);
+    } catch (err) {
+      if (err instanceof GoogleCalendarApiError && err.status === 401) {
+        clearGoogleAccessToken();
+        setGoogleEvents([]);
+        setGoogleCalError(err.message);
+      } else {
+        setGoogleCalError(
+          err instanceof Error ? err.message : 'Errore nel caricamento di Google Calendar.'
+        );
+      }
+    } finally {
+      setGoogleCalLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!googleAccessToken) {
+      setGoogleEvents([]);
+      return;
+    }
+    void refreshGoogleCalendar(googleAccessToken);
+  }, [googleAccessToken]);
 
   // Guest Mode starts completely empty (no pre-inserted data)
   useEffect(() => {
@@ -614,6 +672,28 @@ export default function App() {
     }
   };
 
+  const handleConnectGoogleCalendar = async () => {
+    setAuthError('');
+    setGoogleCalError(null);
+    try {
+      const res = await signInWithGoogle();
+      if (res?.user) {
+        setSessionUnlocked(true);
+        saveSessionUnlocked(true);
+        const token = getGoogleAccessToken();
+        if (token) {
+          notify('Google Calendar collegato e sincronizzato.');
+        } else {
+          setGoogleCalError('Accesso completato, ma manca il consenso al calendario Google. Riprova concedendo il permesso.');
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Collegamento a Google Calendar annullato o bloccato.';
+      setGoogleCalError(msg);
+      notify('Collegamento Google Calendar non completato.');
+    }
+  };
+
   const handleContinueExistingAccount = () => {
     setSessionUnlocked(true);
     saveSessionUnlocked(true);
@@ -798,10 +878,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleLogin(true)}
-                  className="w-full py-3.5 px-4 text-sm font-semibold text-brand-ink bg-brand hover:opacity-90 rounded-xl transition-opacity flex items-center justify-center gap-2 shadow-sm"
+                  className="w-full py-3.5 px-4 text-sm font-semibold text-[#1F1F1F] bg-white hover:bg-[#F8FAFC] border border-[#DADCE0] rounded-xl transition-colors flex items-center justify-center gap-2.5 shadow-xs"
                 >
-                  <Cloud className="w-4 h-4" />
-                  Accedi con un account Google
+                  <svg viewBox="0 0 48 48" className="w-5 h-5 shrink-0" aria-hidden="true">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                  </svg>
+                  Accedi con Google (Cloud & Calendario)
                 </button>
                 <button
                   type="button"
@@ -815,10 +900,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleLogin(false)}
-                className="w-full py-3.5 px-4 text-sm font-semibold text-brand-ink bg-brand hover:opacity-90 rounded-xl transition-opacity flex items-center justify-center gap-2 shadow-sm"
+                className="w-full py-3.5 px-4 text-sm font-semibold text-[#1F1F1F] bg-white hover:bg-[#F8FAFC] border border-[#DADCE0] rounded-xl transition-colors flex items-center justify-center gap-2.5 shadow-xs"
               >
-                <Cloud className="w-4 h-4" />
-                Accedi con Google (Salvataggio Online)
+                <svg viewBox="0 0 48 48" className="w-5 h-5 shrink-0" aria-hidden="true">
+                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                </svg>
+                Accedi con Google (Cloud & Calendario)
               </button>
             )}
 
@@ -1324,6 +1414,10 @@ export default function App() {
                   isGuest={isGuest}
                   settings={settings}
                   events={events}
+                  googleEvents={googleEvents}
+                  googleCalConnected={Boolean(googleAccessToken)}
+                  googleCalLoading={googleCalLoading}
+                  googleCalError={googleCalError}
                   inventory={inventory}
                   tasks={tasks}
                   cashEntries={cashEntries}
@@ -1332,6 +1426,8 @@ export default function App() {
                   apsPrivateMessages={apsPrivateMessages}
                   apsMembers={apsMembers}
                   onNavigate={setSection}
+                  onConnectGoogleCalendar={handleConnectGoogleCalendar}
+                  onRefreshGoogleCalendar={() => void refreshGoogleCalendar()}
                   onOpenCloudSave={() => setCloudModalOpen(true)}
                   onOpenKiosk={() => setKioskMode(true)}
                   onNotify={notify}
@@ -1361,6 +1457,12 @@ export default function App() {
                   isAdmin={isAdmin}
                   activeCircle={activeCircle}
                   events={events}
+                  googleAccessToken={googleAccessToken}
+                  googleEvents={googleEvents}
+                  googleCalLoading={googleCalLoading}
+                  googleCalError={googleCalError}
+                  onConnectGoogleCalendar={handleConnectGoogleCalendar}
+                  onRefreshGoogleCalendar={() => void refreshGoogleCalendar()}
                   onNotify={notify}
                 />
               )}
@@ -1422,6 +1524,8 @@ export default function App() {
                   events={events}
                   inventory={inventory}
                   assemblies={assemblies}
+                  googleAccessToken={googleAccessToken}
+                  onConnectGoogleWorkspace={handleConnectGoogleCalendar}
                   onNotify={notify}
                 />
               )}
@@ -1441,6 +1545,8 @@ export default function App() {
                   gasOrders={gasOrders}
                   courses={courses}
                   wikiPages={wikiPages}
+                  googleAccessToken={googleAccessToken}
+                  onConnectGoogleWorkspace={handleConnectGoogleCalendar}
                   onNotify={notify}
                 />
               )}

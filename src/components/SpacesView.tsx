@@ -9,19 +9,23 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   List,
   Map as MapIcon,
+  MapPin,
   Pencil,
   Plus,
   Presentation,
+  RefreshCw,
   Sprout,
   Store,
   Trash2,
+  UploadCloud,
   Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { clearGoogleAccessToken, db, handleFirestoreError, OperationType } from '../firebase';
 import type { CasaleEvent, CircleId, ShiftSlot, SpaceId } from '../types';
 import {
   CASALE_SPACES,
@@ -34,6 +38,16 @@ import {
   WORKSPACE_ID,
 } from '../types';
 import { exportEventsToIcs } from '../utils/exportAndIcs';
+import {
+  createSharedGoogleCalendarEvent,
+  deleteSharedGoogleCalendarEvent,
+  GoogleCalendarApiError,
+  SHARED_GOOGLE_CALENDAR_AGENDA_EMBED_URL,
+  SHARED_GOOGLE_CALENDAR_EMBED_URL,
+  SHARED_GOOGLE_CALENDAR_SHORT_URL,
+  type CreateGoogleCalendarEventInput,
+  type GoogleCalendarEvent,
+} from '../utils/googleCalendar';
 
 interface Props {
   userUid: string;
@@ -41,10 +55,16 @@ interface Props {
   isAdmin: boolean;
   activeCircle: CircleId | 'all';
   events: CasaleEvent[];
+  googleAccessToken: string | null;
+  googleEvents: GoogleCalendarEvent[];
+  googleCalLoading: boolean;
+  googleCalError: string | null;
+  onConnectGoogleCalendar: () => void;
+  onRefreshGoogleCalendar: () => void;
   onNotify: (msg: string) => void;
 }
 
-type SpacesTab = 'calendar' | 'list' | 'map';
+type SpacesTab = 'calendar' | 'gcal' | 'list' | 'map';
 
 const DEFAULT_SHIFT_ROLES = [
   'Bar / Spina',
@@ -153,6 +173,12 @@ export const SpacesView: React.FC<Props> = ({
   isAdmin,
   activeCircle,
   events,
+  googleAccessToken,
+  googleEvents,
+  googleCalLoading,
+  googleCalError,
+  onConnectGoogleCalendar,
+  onRefreshGoogleCalendar,
   onNotify,
 }) => {
   const todayIso = useMemo(() => {
@@ -208,6 +234,19 @@ export const SpacesView: React.FC<Props> = ({
   const [editShiftEnd, setEditShiftEnd] = useState('');
   const [editShiftVolunteer, setEditShiftVolunteer] = useState('');
 
+  // Google Calendar create/sync/delete state with mandatory confirmation dialog
+  const [showGcalForm, setShowGcalForm] = useState(false);
+  const [gcalTitle, setGcalTitle] = useState('');
+  const [gcalDate, setGcalDate] = useState<string>(todayIso);
+  const [gcalStartTime, setGcalStartTime] = useState('18:00');
+  const [gcalEndTime, setGcalEndTime] = useState('20:00');
+  const [gcalLocation, setGcalLocation] = useState('LSA 100celle');
+  const [gcalDescription, setGcalDescription] = useState('');
+  const [showGcalEmbed, setShowGcalEmbed] = useState(false);
+  const [gcalActionBusy, setGcalActionBusy] = useState(false);
+  const [pendingGcalCreate, setPendingGcalCreate] = useState<CreateGoogleCalendarEventInput | null>(null);
+  const [pendingGcalDelete, setPendingGcalDelete] = useState<GoogleCalendarEvent | null>(null);
+
   const visibleEvents = useMemo(() => {
     return events
       .filter((ev) => (activeCircle === 'all' ? true : ev.circle === activeCircle))
@@ -225,8 +264,57 @@ export const SpacesView: React.FC<Props> = ({
     return map;
   }, [visibleEvents]);
 
+  const googleEventsByDate = useMemo(() => {
+    const map: Record<string, GoogleCalendarEvent[]> = {};
+    for (const ev of googleEvents) {
+      if (!map[ev.date]) map[ev.date] = [];
+      map[ev.date].push(ev);
+    }
+    return map;
+  }, [googleEvents]);
+
   const monthCells = useMemo(() => buildMonthGrid(calYear, calMonth), [calYear, calMonth]);
   const selectedDayEvents = eventsByDate[selectedDayIso] || [];
+  const selectedDayGoogleEvents = googleEventsByDate[selectedDayIso] || [];
+
+  const handleConfirmCreateGoogleEvent = async () => {
+    if (!pendingGcalCreate || !googleAccessToken) return;
+    setGcalActionBusy(true);
+    try {
+      await createSharedGoogleCalendarEvent(googleAccessToken, pendingGcalCreate);
+      setPendingGcalCreate(null);
+      setShowGcalForm(false);
+      setGcalTitle('');
+      setGcalDescription('');
+      onNotify('Evento aggiunto al calendario Google condiviso.');
+      onRefreshGoogleCalendar();
+    } catch (err) {
+      if (err instanceof GoogleCalendarApiError && err.status === 401) {
+        clearGoogleAccessToken();
+      }
+      onNotify(err instanceof Error ? err.message : 'Errore creazione evento su Google Calendar.');
+    } finally {
+      setGcalActionBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteGoogleEvent = async () => {
+    if (!pendingGcalDelete || !googleAccessToken) return;
+    setGcalActionBusy(true);
+    try {
+      await deleteSharedGoogleCalendarEvent(googleAccessToken, pendingGcalDelete.id);
+      setPendingGcalDelete(null);
+      onNotify('Evento eliminato dal calendario Google condiviso.');
+      onRefreshGoogleCalendar();
+    } catch (err) {
+      if (err instanceof GoogleCalendarApiError && err.status === 401) {
+        clearGoogleAccessToken();
+      }
+      onNotify(err instanceof Error ? err.message : 'Errore eliminazione evento su Google Calendar.');
+    } finally {
+      setGcalActionBusy(false);
+    }
+  };
 
   const checkConflict = (
     targetSpace: SpaceId,
@@ -706,6 +794,29 @@ export const SpacesView: React.FC<Props> = ({
 
               <button
                 type="button"
+                onClick={() => {
+                  if (!googleAccessToken) {
+                    onConnectGoogleCalendar();
+                    return;
+                  }
+                  setPendingGcalCreate({
+                    title: ev.title,
+                    date: ev.date,
+                    startTime: ev.startTime,
+                    endTime: ev.endTime,
+                    location: `${getSpaceName(ev.spaceId)} — LSA 100celle`,
+                    description: `${getCircleLabel(ev.circle)}${ev.notes ? `\n\n${ev.notes}` : ''}`,
+                  });
+                }}
+                title="Copia questo evento sul Google Calendar condiviso"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#1A73E8] bg-[#4285F4]/8 border border-[#4285F4]/25 rounded-lg hover:bg-[#4285F4]/15 whitespace-nowrap"
+              >
+                <UploadCloud className="w-3.5 h-3.5" />
+                Su Google
+              </button>
+
+              <button
+                type="button"
                 onClick={() => startEditEvent(ev)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-ink bg-surface border border-line rounded-lg hover:bg-canvas whitespace-nowrap"
               >
@@ -990,10 +1101,11 @@ export const SpacesView: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-line/45 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-line/45 rounded-lg">
             {(
               [
                 ['calendar', 'Calendario Visivo', CalendarDays],
+                ['gcal', `Google Calendar (${googleEvents.length})`, Calendar],
                 ['list', `Elenco (${visibleEvents.length})`, List],
                 ['map', 'Mappa Sale', MapIcon],
               ] as const
@@ -1295,6 +1407,10 @@ export const SpacesView: React.FC<Props> = ({
 
               <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
                 <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#1A73E8] inline-block" />
+                  Google Calendar
+                </span>
+                <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-accent inline-block" />
                   Pubblico
                 </span>
@@ -1322,6 +1438,8 @@ export const SpacesView: React.FC<Props> = ({
             <div className="grid grid-cols-7 gap-1 sm:gap-2">
               {monthCells.map((cell) => {
                 const dayEvents = eventsByDate[cell.iso] || [];
+                const dayGoogleEvents = googleEventsByDate[cell.iso] || [];
+                const totalDayItems = dayEvents.length + dayGoogleEvents.length;
                 const isToday = cell.iso === todayIso;
                 const isSelected = cell.iso === selectedDayIso;
                 const openShiftsCount = dayEvents.reduce(
@@ -1380,8 +1498,11 @@ export const SpacesView: React.FC<Props> = ({
                     </div>
 
                     {/* Mobile compact event dots */}
-                    {dayEvents.length > 0 && (
+                    {totalDayItems > 0 && (
                       <div className="sm:hidden flex flex-wrap items-center gap-1 pt-0.5">
+                        {dayGoogleEvents.slice(0, 2).map((gev) => (
+                          <span key={`g-${gev.id}`} className="w-2 h-2 rounded-full bg-[#1A73E8]" />
+                        ))}
                         {dayEvents.slice(0, 3).map((ev) => (
                           <span
                             key={ev.id}
@@ -1394,9 +1515,9 @@ export const SpacesView: React.FC<Props> = ({
                             }`}
                           />
                         ))}
-                        {dayEvents.length > 3 && (
+                        {totalDayItems > 3 && (
                           <span className="text-[9px] font-mono text-ink-muted">
-                            +{dayEvents.length - 3}
+                            +{totalDayItems - 3}
                           </span>
                         )}
                       </div>
@@ -1404,7 +1525,19 @@ export const SpacesView: React.FC<Props> = ({
 
                     {/* Desktop/Tablet Day Card Events Preview */}
                     <div className="hidden sm:block flex-1 space-y-1 overflow-hidden">
-                      {dayEvents.slice(0, 3).map((ev) => (
+                      {dayGoogleEvents.slice(0, 2).map((gev) => (
+                        <div
+                          key={`g-${gev.id}`}
+                          className="px-1.5 py-1 rounded border text-[11px] leading-tight truncate bg-[#4285F4]/10 text-[#1A73E8] border-[#4285F4]/30"
+                          title={`Google Calendar: ${gev.startTime} ${gev.summary}`}
+                        >
+                          <span className="font-mono text-[10px] mr-1">
+                            {gev.isAllDay ? 'G' : gev.startTime}
+                          </span>
+                          <span className="font-medium">{gev.summary}</span>
+                        </div>
+                      ))}
+                      {dayEvents.slice(0, Math.max(1, 3 - Math.min(2, dayGoogleEvents.length))).map((ev) => (
                         <div
                           key={ev.id}
                           className={`px-1.5 py-1 rounded border text-[11px] leading-tight truncate ${statusBadgeClass(
@@ -1418,9 +1551,9 @@ export const SpacesView: React.FC<Props> = ({
                           <span className="font-medium">{ev.title}</span>
                         </div>
                       ))}
-                      {dayEvents.length > 3 && (
+                      {totalDayItems > 3 && (
                         <div className="text-[10px] font-mono text-ink-muted px-1">
-                          +{dayEvents.length - 3} altri
+                          +{totalDayItems - 3} altri
                         </div>
                       )}
                     </div>
@@ -1444,22 +1577,68 @@ export const SpacesView: React.FC<Props> = ({
                   {formatItalianFullDate(selectedDayIso)}
                 </h3>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  {selectedDayEvents.length === 0
-                    ? 'Giornata libera: nessuna sala prenotata con i filtri attuali.'
-                    : `${selectedDayEvents.length} attività in programma in questa giornata.`}
+                  {selectedDayEvents.length + selectedDayGoogleEvents.length === 0
+                    ? 'Giornata libera: nessuna attività in programma con i filtri attuali.'
+                    : `${selectedDayEvents.length} eventi Casale · ${selectedDayGoogleEvents.length} eventi Google Calendar.`}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => openBookingForDay(selectedDayIso)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-brand-ink bg-brand rounded-lg hover:opacity-90 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Prenota spazio per questo giorno
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openBookingForDay(selectedDayIso)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-brand-ink bg-brand rounded-lg hover:opacity-90 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Prenota spazio per questo giorno
+                </button>
+              </div>
             </div>
 
-            {selectedDayEvents.length === 0 ? (
+            {selectedDayGoogleEvents.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="text-xs font-semibold text-[#1A73E8] flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5" />
+                  Dal Google Calendar condiviso ({selectedDayGoogleEvents.length})
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {selectedDayGoogleEvents.map((gev) => (
+                    <div
+                      key={gev.id}
+                      className="p-4 rounded-xl bg-[#4285F4]/6 border border-[#4285F4]/25 flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-xs font-mono text-[#1A73E8] font-semibold">
+                          {gev.isAllDay
+                            ? 'Tutto il giorno'
+                            : `${gev.startTime}${gev.endTime ? `–${gev.endTime}` : ''}`}
+                        </div>
+                        <div className="text-sm font-semibold text-ink">{gev.summary}</div>
+                        {gev.location && (
+                          <div className="text-xs text-ink-muted flex items-center gap-1">
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{gev.location}</span>
+                          </div>
+                        )}
+                        {gev.description && (
+                          <p className="text-xs text-ink-muted line-clamp-2">{gev.description}</p>
+                        )}
+                      </div>
+                      <a
+                        href={gev.htmlLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0 p-1.5 rounded-lg text-[#1A73E8] hover:bg-[#4285F4]/12"
+                        title="Apri su Google Calendar"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedDayEvents.length === 0 && selectedDayGoogleEvents.length === 0 ? (
               <div className="p-8 rounded-xl border border-dashed border-line bg-canvas/50 text-center space-y-3">
                 <p className="text-sm text-ink-muted">
                   Nessuna attività programmata per il{' '}
@@ -1475,10 +1654,286 @@ export const SpacesView: React.FC<Props> = ({
                 </button>
               </div>
             ) : (
-              <div className="space-y-4">{selectedDayEvents.map((ev) => renderEventCard(ev))}</div>
+              selectedDayEvents.length > 0 && (
+                <div className="space-y-4">{selectedDayEvents.map((ev) => renderEventCard(ev))}</div>
+              )
             )}
           </div>
         </div>
+      )}
+
+      {/* VIEW 1B: DEDICATED SHARED GOOGLE CALENDAR TAB */}
+      {viewTab === 'gcal' && (
+        <section className="space-y-4">
+          <div className="bg-surface border border-line rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-ink flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[#1A73E8]" />
+                  Google Calendar Condiviso LSA 100celle
+                </h2>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Collegato a{' '}
+                  <a
+                    href={SHARED_GOOGLE_CALENDAR_SHORT_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[#1A73E8] font-medium hover:underline"
+                  >
+                    {SHARED_GOOGLE_CALENDAR_SHORT_URL}
+                  </a>{' '}
+                  (fuso orario Europe/Rome).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {googleAccessToken && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onRefreshGoogleCalendar}
+                      disabled={googleCalLoading}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-ink bg-canvas border border-line rounded-lg hover:border-accent disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${googleCalLoading ? 'animate-spin' : ''}`} />
+                      Aggiorna
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGcalDate(selectedDayIso || todayIso);
+                        setShowGcalForm((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1A73E8] rounded-lg hover:opacity-90"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Nuovo su Google Calendar
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowGcalEmbed((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-ink bg-canvas border border-line rounded-lg hover:border-brand"
+                >
+                  {showGcalEmbed ? 'Nascondi vista incorporata' : 'Mostra calendario incorporato'}
+                </button>
+                <a
+                  href={SHARED_GOOGLE_CALENDAR_SHORT_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#1A73E8] border border-[#4285F4]/30 bg-[#4285F4]/8 rounded-lg hover:bg-[#4285F4]/15"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Apri su Google
+                </a>
+              </div>
+            </div>
+
+            {!googleAccessToken ? (
+              <div className="p-6 rounded-xl bg-canvas border border-line text-center space-y-3">
+                <p className="text-sm font-semibold text-ink">
+                  Collega il tuo account Google per sincronizzare il calendario condiviso
+                </p>
+                <p className="text-xs text-ink-muted max-w-md mx-auto">
+                  Con il tuo permesso potrai leggere qui in tempo reale gli eventi del calendario condiviso e aggiungerne di nuovi con conferma esplicita.
+                </p>
+                <button
+                  type="button"
+                  onClick={onConnectGoogleCalendar}
+                  className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-xl bg-white border border-[#DADCE0] hover:bg-[#F8FAFC] text-[#1F1F1F] text-sm font-semibold shadow-xs"
+                >
+                  <svg viewBox="0 0 48 48" className="w-5 h-5 shrink-0" aria-hidden="true">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                  </svg>
+                  Accedi con Google Calendar
+                </button>
+              </div>
+            ) : (
+              <>
+                {googleCalError && (
+                  <div className="p-3.5 rounded-xl bg-warn/10 border border-warn/30 text-xs text-ink flex flex-wrap items-center justify-between gap-3">
+                    <span>{googleCalError}</span>
+                    <button
+                      type="button"
+                      onClick={onConnectGoogleCalendar}
+                      className="px-3 py-1.5 rounded-lg bg-brand text-brand-ink font-semibold"
+                    >
+                      Ricollega Google
+                    </button>
+                  </div>
+                )}
+
+                {showGcalForm && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!gcalTitle.trim() || !gcalDate) return;
+                      setPendingGcalCreate({
+                        title: gcalTitle.trim(),
+                        date: gcalDate,
+                        startTime: gcalStartTime,
+                        endTime: gcalEndTime,
+                        location: gcalLocation.trim(),
+                        description: gcalDescription.trim(),
+                      });
+                    }}
+                    className="p-4 rounded-xl bg-canvas border border-[#4285F4]/35 space-y-3"
+                  >
+                    <div className="text-xs font-bold text-[#1A73E8]">
+                      Nuovo evento sul Google Calendar condiviso
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <input
+                        type="text"
+                        required
+                        value={gcalTitle}
+                        onChange={(e) => setGcalTitle(e.target.value)}
+                        placeholder="Titolo evento..."
+                        className="sm:col-span-2 px-3 py-2 text-sm bg-surface border border-line rounded-lg text-ink"
+                      />
+                      <input
+                        type="date"
+                        required
+                        value={gcalDate}
+                        onChange={(e) => setGcalDate(e.target.value)}
+                        className="px-3 py-2 text-xs font-mono bg-surface border border-line rounded-lg text-ink"
+                      />
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="time"
+                          required
+                          value={gcalStartTime}
+                          onChange={(e) => setGcalStartTime(e.target.value)}
+                          className="px-2 py-2 text-xs font-mono bg-surface border border-line rounded-lg text-ink"
+                        />
+                        <input
+                          type="time"
+                          required
+                          value={gcalEndTime}
+                          onChange={(e) => setGcalEndTime(e.target.value)}
+                          className="px-2 py-2 text-xs font-mono bg-surface border border-line rounded-lg text-ink"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={gcalLocation}
+                        onChange={(e) => setGcalLocation(e.target.value)}
+                        placeholder="Luogo (es. Taverna, Cortile...)"
+                        className="px-3 py-2 text-xs bg-surface border border-line rounded-lg text-ink"
+                      />
+                      <input
+                        type="text"
+                        value={gcalDescription}
+                        onChange={(e) => setGcalDescription(e.target.value)}
+                        placeholder="Descrizione o note (opzionale)..."
+                        className="px-3 py-2 text-xs bg-surface border border-line rounded-lg text-ink"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowGcalForm(false)}
+                        className="px-3 py-1.5 text-xs text-ink-muted"
+                      >
+                        Annulla
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 text-xs font-semibold text-white bg-[#1A73E8] rounded-lg hover:opacity-90"
+                      >
+                        Continua e conferma
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {googleCalLoading && googleEvents.length === 0 ? (
+                  <div className="space-y-2.5">
+                    <div className="h-16 rounded-xl bg-canvas animate-pulse" />
+                    <div className="h-16 rounded-xl bg-canvas animate-pulse" />
+                    <div className="h-16 rounded-xl bg-canvas animate-pulse" />
+                  </div>
+                ) : googleEvents.length === 0 ? (
+                  <div className="p-6 rounded-xl bg-canvas border border-dashed border-line text-center text-sm text-ink-muted">
+                    Nessun evento trovato nel periodo (-30 / +180 giorni) su questo calendario Google.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-line/60 border border-line rounded-xl overflow-hidden">
+                    {googleEvents.map((gev) => (
+                      <div
+                        key={gev.id}
+                        className="p-4 bg-surface hover:bg-canvas/60 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-xs font-mono text-[#1A73E8] font-semibold">
+                            {gev.date} ·{' '}
+                            {gev.isAllDay
+                              ? 'Tutto il giorno'
+                              : `${gev.startTime}${gev.endTime ? `–${gev.endTime}` : ''}`}
+                          </div>
+                          <div className="text-sm font-semibold text-ink">{gev.summary}</div>
+                          {gev.location && (
+                            <div className="text-xs text-ink-muted flex items-center gap-1">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{gev.location}</span>
+                            </div>
+                          )}
+                          {gev.description && (
+                            <p className="text-xs text-ink-muted line-clamp-2">{gev.description}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <a
+                            href={gev.htmlLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#1A73E8] bg-[#4285F4]/8 border border-[#4285F4]/25 rounded-lg hover:bg-[#4285F4]/15"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Apri
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => setPendingGcalDelete(gev)}
+                            aria-label={`Elimina ${gev.summary} da Google Calendar`}
+                            className="p-1.5 text-ink-muted hover:text-danger rounded-lg"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {showGcalEmbed && (
+              <div className="pt-2 space-y-2">
+                <div className="text-xs font-semibold text-ink-muted">
+                  Vista Google Calendar incorporata (richiede sessione Google attiva nel browser)
+                </div>
+                <div className="rounded-xl overflow-hidden border border-line bg-white">
+                  <iframe
+                    title="Google Calendar condiviso LSA 100celle"
+                    src={
+                      typeof window !== 'undefined' && window.innerWidth < 640
+                        ? SHARED_GOOGLE_CALENDAR_AGENDA_EMBED_URL
+                        : SHARED_GOOGLE_CALENDAR_EMBED_URL
+                    }
+                    className="w-full h-[540px] border-0"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       {/* VIEW 2: FULL AGENDA LIST & SHIFTS */}
@@ -1807,6 +2262,85 @@ export const SpacesView: React.FC<Props> = ({
             })}
           </div>
         </section>
+      )}
+
+      {/* MANDATORY CONFIRMATION DIALOG: Create / Sync Event on Google Calendar */}
+      {pendingGcalCreate && (
+        <div className="fixed inset-0 z-50 bg-[#14191F]/55 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-surface border border-line rounded-2xl p-5 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-ink">
+              Conferma aggiunta su Google Calendar
+            </h3>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Stai per aggiungere il seguente evento sul calendario Google condiviso LSA 100celle:
+            </p>
+            <div className="p-3.5 rounded-xl bg-canvas border border-line text-xs space-y-1">
+              <div className="font-semibold text-ink">{pendingGcalCreate.title}</div>
+              <div className="font-mono text-ink-muted">
+                {pendingGcalCreate.date} · {pendingGcalCreate.startTime}–{pendingGcalCreate.endTime}
+              </div>
+              {pendingGcalCreate.location && (
+                <div className="text-ink-muted">Luogo: {pendingGcalCreate.location}</div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={gcalActionBusy}
+                onClick={() => setPendingGcalCreate(null)}
+                className="px-4 py-2 text-xs font-medium text-ink-muted hover:text-ink rounded-lg"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                disabled={gcalActionBusy}
+                onClick={() => void handleConfirmCreateGoogleEvent()}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#1A73E8] rounded-lg hover:opacity-90 disabled:opacity-50"
+              >
+                {gcalActionBusy ? 'Salvataggio...' : 'Conferma e aggiungi'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MANDATORY CONFIRMATION DIALOG: Delete Event on Google Calendar */}
+      {pendingGcalDelete && (
+        <div className="fixed inset-0 z-50 bg-[#14191F]/55 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-surface border border-danger/35 rounded-2xl p-5 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-danger">
+              Conferma eliminazione da Google Calendar
+            </h3>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Vuoi eliminare definitivamente questo evento dal calendario Google condiviso? L’operazione non può essere annullata.
+            </p>
+            <div className="p-3.5 rounded-xl bg-canvas border border-line text-xs space-y-1">
+              <div className="font-semibold text-ink">{pendingGcalDelete.summary}</div>
+              <div className="font-mono text-ink-muted">
+                {pendingGcalDelete.date} · {pendingGcalDelete.startTime}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={gcalActionBusy}
+                onClick={() => setPendingGcalDelete(null)}
+                className="px-4 py-2 text-xs font-medium text-ink-muted hover:text-ink rounded-lg"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                disabled={gcalActionBusy}
+                onClick={() => void handleConfirmDeleteGoogleEvent()}
+                className="px-4 py-2 text-xs font-semibold text-white bg-danger rounded-lg hover:opacity-90 disabled:opacity-50"
+              >
+                {gcalActionBusy ? 'Eliminazione...' : 'Conferma eliminazione'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
