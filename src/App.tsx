@@ -100,12 +100,14 @@ import { UniversalSearchModal } from './components/UniversalSearchModal';
 import { CloudSaveModal } from './components/CloudSaveModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import {
-  getGuestWorkspaceData,
+  getEmptyWorkspaceData,
   GUEST_UID,
   loadGuestModeFlag,
   loadGuestName,
+  loadSessionUnlocked,
   saveGuestModeFlag,
   saveGuestName,
+  saveSessionUnlocked,
 } from './utils/guestWorkspace';
 
 const BASE_NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -122,9 +124,10 @@ const BASE_NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [sessionUnlocked, setSessionUnlocked] = useState<boolean>(() => loadSessionUnlocked());
   const [guestMode, setGuestMode] = useState<boolean>(() => loadGuestModeFlag());
   const [guestName, setGuestName] = useState<string>(() => loadGuestName());
-  const [guestNameInput, setGuestNameInput] = useState<string>(() => loadGuestName());
+  const [guestNameInput, setGuestNameInput] = useState<string>('');
   const [memberReady, setMemberReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -226,6 +229,11 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Scroll cleanly to top whenever switching main section
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [section]);
+
   // Ctrl+K / Cmd+K global shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -277,7 +285,6 @@ export default function App() {
             updatedAt: serverTimestamp(),
           });
         }
-        setMemberReady(true);
 
         if (nextUser.email === BOOTSTRAPPED_ADMIN_EMAIL) {
           setIsAdmin(true);
@@ -287,41 +294,43 @@ export default function App() {
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `members/${nextUser.uid}`);
+      } finally {
+        setMemberReady(true);
       }
     });
     return unsub;
   }, []);
 
-  // Populate demo workspace immediately when exploring in Guest Mode
+  // Guest Mode starts completely empty (no pre-inserted data)
   useEffect(() => {
     if (user || !guestMode) return;
-    const demo = getGuestWorkspaceData(guestName);
-    setMembers(demo.members);
-    setContacts(demo.contacts);
-    setAssemblies(demo.assemblies);
-    setTasks(demo.tasks);
-    setPolls(demo.polls);
-    setEvents(demo.events);
-    setInventory(demo.inventory);
-    setEquipment(demo.equipment);
-    setCashEntries(demo.cashEntries);
-    setReimbursements(demo.reimbursements);
-    setGasCatalog(demo.gasCatalog);
-    setGasOrders(demo.gasOrders);
-    setCourses(demo.courses);
-    setWikiPages(demo.wikiPages);
+    const empty = getEmptyWorkspaceData();
+    setMembers(empty.members);
+    setContacts(empty.contacts);
+    setAssemblies(empty.assemblies);
+    setTasks(empty.tasks);
+    setPolls(empty.polls);
+    setEvents(empty.events);
+    setInventory(empty.inventory);
+    setEquipment(empty.equipment);
+    setCashEntries(empty.cashEntries);
+    setReimbursements(empty.reimbursements);
+    setGasCatalog(empty.gasCatalog);
+    setGasOrders(empty.gasOrders);
+    setCourses(empty.courses);
+    setWikiPages(empty.wikiPages);
     setAuditLogs([]);
-    setApsMembers(demo.apsMembers);
-    setApsPayments(demo.apsPayments);
+    setApsMembers(empty.apsMembers);
+    setApsPayments(empty.apsPayments);
     setApsCommunications([]);
     setApsInvoices([]);
     setApsAccessLogs([]);
     setApsEventRegistrations([]);
     setApsPrivateMessages([]);
     setApsDocuments([]);
-    setApsDeadlines(demo.apsDeadlines);
+    setApsDeadlines(empty.apsDeadlines);
     setCloudSnapshots([]);
-  }, [user, guestMode, guestName]);
+  }, [user, guestMode]);
 
   // Real-time workspace branding/theme settings listener
   const uid = user?.uid ?? null;
@@ -589,22 +598,39 @@ export default function App() {
     };
   }, [authReady, uid, memberReady, isAdmin, guestMode]);
 
-  const handleLogin = async () => {
+  const handleLogin = async (forceAccountSwitch = false) => {
     setAuthError('');
     try {
-      await signInWithGoogle();
+      if (forceAccountSwitch && auth.currentUser) {
+        await signOutUser();
+      }
+      const res = await signInWithGoogle();
+      if (res?.user) {
+        setSessionUnlocked(true);
+        saveSessionUnlocked(true);
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Accesso non riuscito.');
     }
   };
 
-  const handleEnterAsGuest = () => {
-    const clean = guestNameInput.trim().slice(0, 60) || 'Ospite Casale';
+  const handleContinueExistingAccount = () => {
+    setSessionUnlocked(true);
+    saveSessionUnlocked(true);
+  };
+
+  const handleEnterAsGuest = async () => {
+    if (auth.currentUser) {
+      await signOutUser();
+    }
+    const clean = guestNameInput.trim().slice(0, 60) || 'Ospite';
     setGuestName(clean);
     saveGuestName(clean);
     setGuestMode(true);
     saveGuestModeFlag(true);
-    notify(`Benvenutə ${clean}! Sei in Modalità Ospite.`);
+    setSessionUnlocked(true);
+    saveSessionUnlocked(true);
+    notify(`Accesso come ${clean} (spazio vuoto).`);
   };
 
   const handleExitSession = async () => {
@@ -613,6 +639,8 @@ export default function App() {
     }
     setGuestMode(false);
     saveGuestModeFlag(false);
+    setSessionUnlocked(false);
+    saveSessionUnlocked(false);
     setMobileMenuOpen(false);
   };
 
@@ -682,7 +710,7 @@ export default function App() {
           isAdmin={isAdmin}
           settings={settings}
           existingMember={existingSelfMember}
-          onSignIn={handleLogin}
+          onSignIn={() => handleLogin(false)}
           onClose={closeEnrollmentMode}
           onNotify={notify}
         />
@@ -711,7 +739,7 @@ export default function App() {
           settings={settings}
           myMember={mySelfMember}
           existingRegistration={existingReg}
-          onSignIn={handleLogin}
+          onSignIn={() => handleLogin(false)}
           onClose={closeEventRegMode}
           onNotify={notify}
         />
@@ -725,10 +753,11 @@ export default function App() {
     );
   }
 
-  // Pictogram-only Mobile-First Sign-In + Guest Entry Screen (Zero Photos)
-  if (!user && !guestMode) {
+  // Always show Personal Access Gate on each new session (never auto-enters straight as Gloria)
+  if (!sessionUnlocked || (!user && !guestMode)) {
+    const cachedAccountName = user?.displayName || user?.email?.split('@')[0] || '';
     return (
-      <div className="min-h-screen bg-surface grid grid-cols-1 lg:grid-cols-12">
+      <div className="min-h-dvh bg-surface grid grid-cols-1 lg:grid-cols-12">
         {/* Access & Guest Card FIRST on smartphone so CTAs are immediately visible above the fold */}
         <div className="order-1 lg:order-2 lg:col-span-5 flex items-center justify-center p-5 sm:p-10 bg-surface">
           <div className="w-full max-w-sm space-y-5">
@@ -741,7 +770,7 @@ export default function App() {
                   {settings.appName}
                 </div>
                 <div className="text-[11px] text-ink-muted truncate">
-                  App Smartphone · Salvataggio Online
+                  Accesso Personale · Salvataggio Online
                 </div>
               </div>
             </div>
@@ -751,10 +780,10 @@ export default function App() {
                 <Shield className="w-5 h-5" />
               </div>
               <h2 className="text-xl sm:text-2xl font-semibold text-ink">
-                Accedi o entra come Ospite
+                Accesso Personale
               </h2>
               <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-                Accedi con Google per attivare il <strong>Salvataggio Online nel Cloud</strong> su tutti i dispositivi, oppure esplora subito l’app come ospite.
+                Scegli il tuo account Google personale per accedere con salvataggio online nel Cloud, oppure entra come ospite in uno spazio vuoto.
               </p>
             </div>
 
@@ -764,31 +793,51 @@ export default function App() {
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={handleLogin}
-              className="w-full py-3.5 px-4 text-sm font-semibold text-brand-ink bg-brand hover:opacity-90 rounded-xl transition-opacity flex items-center justify-center gap-2 shadow-sm"
-            >
-              <Cloud className="w-4 h-4" />
-              Accedi con Google (Salvataggio Online)
-            </button>
+            {user ? (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleLogin(true)}
+                  className="w-full py-3.5 px-4 text-sm font-semibold text-brand-ink bg-brand hover:opacity-90 rounded-xl transition-opacity flex items-center justify-center gap-2 shadow-sm"
+                >
+                  <Cloud className="w-4 h-4" />
+                  Accedi con un account Google
+                </button>
+                <button
+                  type="button"
+                  onClick={handleContinueExistingAccount}
+                  className="w-full py-2.5 px-4 text-xs font-semibold text-ink bg-canvas border border-line hover:border-accent rounded-xl transition-colors truncate"
+                >
+                  Continua come {cachedAccountName} ({user.email})
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleLogin(false)}
+                className="w-full py-3.5 px-4 text-sm font-semibold text-brand-ink bg-brand hover:opacity-90 rounded-xl transition-opacity flex items-center justify-center gap-2 shadow-sm"
+              >
+                <Cloud className="w-4 h-4" />
+                Accedi con Google (Salvataggio Online)
+              </button>
+            )}
 
-            {/* Instant Guest Entry Box */}
+            {/* Instant Clean Guest Entry Box */}
             <div className="p-3.5 rounded-xl bg-canvas border border-line space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
                   <UserRound className="w-3.5 h-3.5 text-accent" />
-                  Accesso rapido senza account
+                  Accesso Ospite
                 </span>
                 <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-accent/12 text-accent">
-                  Demo pronta
+                  Senza dati precompilati
                 </span>
               </div>
               <input
                 type="text"
                 value={guestNameInput}
                 onChange={(e) => setGuestNameInput(e.target.value)}
-                placeholder="Il tuo nome (opzionale)"
+                placeholder="Inserisci il tuo nome (opzionale)"
                 maxLength={60}
                 className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-lg text-ink"
               />
@@ -812,8 +861,8 @@ export default function App() {
             </button>
 
             <div className="pt-3 border-t border-line text-[11px] text-ink-muted space-y-1">
-              <div>Sincronizzazione Cloud Firebase in tempo reale + backup snapshot online.</div>
-              <div>Ottimizzato al 100% per smartphone, installabile come app PWA.</div>
+              <div>Ogni volontario accede con il proprio account personale Google.</div>
+              <div>Nessun dato dimostrativo preinserito: pronto per i tuoi dati reali.</div>
             </div>
           </div>
         </div>
@@ -916,7 +965,7 @@ export default function App() {
   const currentNavLabel = navItems.find((n) => n.id === section)?.label ?? 'Quadro Operativo';
 
   return (
-    <div className="min-h-screen bg-canvas text-ink flex">
+    <div className="min-h-dvh bg-canvas text-ink flex">
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-line bg-sidebar sticky top-0 h-screen">
         <div className="px-5 py-4 border-b border-line flex items-center gap-2.5">
@@ -1228,6 +1277,16 @@ export default function App() {
                 Ctrl+K
               </kbd>
             </button>
+
+            <button
+              type="button"
+              onClick={handleExitSession}
+              title="Esci o cambia account"
+              aria-label="Esci o cambia account"
+              className="p-2 text-ink-muted hover:text-brand bg-canvas border border-line rounded-lg transition-colors shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
           </div>
         </header>
 
@@ -1237,7 +1296,7 @@ export default function App() {
             <div className="flex items-center gap-2 min-w-0 text-ink">
               <UserRound className="w-3.5 h-3.5 text-accent shrink-0" />
               <span className="truncate">
-                <strong>Ospite ({userName})</strong> · Dati demo sul telefono
+                <strong>Ospite ({userName})</strong> · Spazio locale senza dati
               </span>
             </div>
             <button
@@ -1253,7 +1312,7 @@ export default function App() {
         <main className="flex-1 p-3 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
           {!effectiveReady ? (
             <div className="bg-surface border border-line rounded-xl p-8 text-sm text-ink-muted">
-              Sincronizzazione profilo collettivo in corso...
+              Caricamento spazio operativo...
             </div>
           ) : (
             <>
@@ -1261,6 +1320,8 @@ export default function App() {
                 <OverviewView
                   userUid={activeUserUid}
                   userName={userName}
+                  isAdmin={isAdmin}
+                  isGuest={isGuest}
                   settings={settings}
                   events={events}
                   inventory={inventory}
@@ -1268,7 +1329,11 @@ export default function App() {
                   cashEntries={cashEntries}
                   assemblies={assemblies}
                   wikiPages={wikiPages}
+                  apsPrivateMessages={apsPrivateMessages}
+                  apsMembers={apsMembers}
                   onNavigate={setSection}
+                  onOpenCloudSave={() => setCloudModalOpen(true)}
+                  onOpenKiosk={() => setKioskMode(true)}
                   onNotify={notify}
                 />
               )}

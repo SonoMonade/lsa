@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   Database,
@@ -21,6 +22,7 @@ import {
   Sliders,
   Sparkles,
   Tag,
+  Trash2,
   Unlock,
   Users,
 } from 'lucide-react';
@@ -333,6 +335,8 @@ export const AdminView: React.FC<Props> = ({
   const [activeColorKey, setActiveColorKey] = useState<ColorFieldKey>('primaryColor');
   const [saving, setSaving] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [wiping, setWiping] = useState(false);
+  const [confirmWipe, setConfirmWipe] = useState(false);
 
   const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
   const [privateRecords, setPrivateRecords] = useState<Record<string, MemberPrivate>>({});
@@ -1236,23 +1240,95 @@ export const AdminView: React.FC<Props> = ({
                   Stato Raccolte Database (Workspace: {WORKSPACE_ID})
                 </h2>
               </div>
-              <button
-                type="button"
-                disabled={seeding}
-                onClick={async () => {
-                  setSeeding(true);
-                  try {
-                    await seedStarterWorkspace(userUid, userName);
-                    onNotify('Dati di esempio del Casale caricati/ripristinati.');
-                  } finally {
-                    setSeeding(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-accent rounded-lg hover:opacity-90"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {seeding ? 'Caricamento...' : 'Carica dati di esempio Casale'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {confirmWipe ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={wiping}
+                      onClick={async () => {
+                        setWiping(true);
+                        try {
+                          const colsToClear = [
+                            'assemblies',
+                            'tasks',
+                            'polls',
+                            'events',
+                            'inventoryItems',
+                            'equipment',
+                            'cashEntries',
+                            'reimbursements',
+                            'gasCatalog',
+                            'gasOrders',
+                            'courses',
+                            'wikiPages',
+                            'externalContacts',
+                            'apsMembers',
+                            'apsPayments',
+                            'apsCommunications',
+                            'apsInvoices',
+                            'apsAccessLogs',
+                            'apsEventRegistrations',
+                            'apsPrivateMessages',
+                            'apsDocuments',
+                            'apsDeadlines',
+                          ];
+                          for (const colName of colsToClear) {
+                            const snap = await getDocs(
+                              query(collection(db, colName), where('workspaceId', '==', WORKSPACE_ID), limit(200))
+                            );
+                            await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, colName, d.id))));
+                          }
+                          setConfirmWipe(false);
+                          onNotify('Tutti i dati operativi sono stati azzerati: lo spazio è ora completamente vuoto.');
+                        } catch (err) {
+                          handleFirestoreError(err, OperationType.DELETE, 'workspace-reset');
+                        } finally {
+                          setWiping(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-danger rounded-lg hover:opacity-90"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {wiping ? 'Azzeramento...' : 'Conferma svuotamento totale'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmWipe(false)}
+                      className="px-2.5 py-2 text-xs text-ink-muted hover:text-ink"
+                    >
+                      Annulla
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmWipe(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-danger bg-danger/8 border border-danger/30 rounded-lg hover:bg-danger/15"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Svuota tutti i dati (Spazio vuoto)
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={async () => {
+                    setSeeding(true);
+                    try {
+                      await seedStarterWorkspace(userUid, userName);
+                      onNotify('Dati di esempio del Casale caricati.');
+                    } finally {
+                      setSeeding(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-ink-muted border border-line rounded-lg hover:bg-canvas"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {seeding ? 'Caricamento...' : 'Carica dati demo'}
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
