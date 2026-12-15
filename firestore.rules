@@ -1,0 +1,1332 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'glr.angelini@gmail.com'
+      );
+    }
+
+    function isCollectiveMember() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) ||
+        isAdmin()
+      );
+    }
+
+    function isValidCircle(val) {
+      return val in ['taverna', 'ciclofficina', 'mercato_gas', 'orto', 'corsi', 'comunicazione', 'manutenzione', 'assemblea'];
+    }
+
+    function isValidSpace(val) {
+      return val in ['taverna', 'sala_corsi', 'cortile_mercato', 'ciclofficina', 'orto', 'sala_riunioni'];
+    }
+
+    function isValidFund(val) {
+      return val in ['taverna', 'eventi', 'fondo_casale', 'cassa_mutualismo'];
+    }
+
+    function isValidWorkspace(data) {
+      return data.workspaceId is string && data.workspaceId == 'lsa-100celle';
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidMember(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'circle', 'roleLabel', 'skills', 'isActive', 'workspaceId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'circle', 'roleLabel', 'skills', 'isActive', 'workspaceId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == uid
+        && isBoundedString(data.displayName, 1, 80)
+        && isValidCircle(data.circle)
+        && isBoundedString(data.roleLabel, 1, 60)
+        && data.skills is list && data.skills.size() <= 8
+        && (data.skills.size() == 0 || (data.skills[0] is string && data.skills[0].size() <= 40))
+        && data.isActive is bool
+        && isValidWorkspace(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberPrivate(data, uid) {
+      return data.keys().hasAll(['ownerId', 'email', 'phone', 'cardNumber', 'cardExpiry', 'emergencyNote', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'phone', 'cardNumber', 'cardExpiry', 'emergencyNote', 'updatedAt'])
+        && isValidId(data.ownerId) && data.ownerId == uid
+        && isBoundedString(data.email, 0, 120)
+        && isBoundedString(data.phone, 0, 30)
+        && isBoundedString(data.cardNumber, 0, 40)
+        && isBoundedString(data.cardExpiry, 0, 20)
+        && isBoundedString(data.emergencyNote, 0, 200)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExternalContact(data) {
+      return data.keys().hasAll(['name', 'category', 'contactInfo', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'category', 'contactInfo', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.name, 1, 100)
+        && data.category in ['fornitore', 'tecnico', 'artista', 'insegnante']
+        && isBoundedString(data.contactInfo, 0, 140)
+        && isBoundedString(data.notes, 0, 300)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssembly(data) {
+      return data.keys().hasAll(['title', 'date', 'circle', 'status', 'odgItems', 'blocks', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'date', 'circle', 'status', 'odgItems', 'blocks', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.date, 4, 20)
+        && isValidCircle(data.circle)
+        && data.status in ['bozza', 'in_corso', 'approvato']
+        && data.odgItems is list && data.odgItems.size() <= 30
+        && (data.odgItems.size() == 0 || data.odgItems[0] is map)
+        && data.blocks is list && data.blocks.size() <= 60
+        && (data.blocks.size() == 0 || data.blocks[0] is map)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'circle', 'assigneeName', 'dueDate', 'status', 'sourceAssemblyId', 'sourceEquipmentId', 'comments', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'circle', 'assigneeName', 'dueDate', 'status', 'sourceAssemblyId', 'sourceEquipmentId', 'comments', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.title, 1, 160)
+        && isValidCircle(data.circle)
+        && isBoundedString(data.assigneeName, 0, 80)
+        && isBoundedString(data.dueDate, 0, 20)
+        && data.status in ['da_fare', 'in_corso', 'fatto']
+        && isBoundedString(data.sourceAssemblyId, 0, 128)
+        && isBoundedString(data.sourceEquipmentId, 0, 128)
+        && data.comments is list && data.comments.size() <= 30
+        && (data.comments.size() == 0 || data.comments[0] is map)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPoll(data) {
+      return data.keys().hasAll(['title', 'description', 'circle', 'pollType', 'optionLabels', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'description', 'circle', 'pollType', 'optionLabels', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.description, 0, 400)
+        && isValidCircle(data.circle)
+        && data.pollType in ['data', 'proposta']
+        && data.optionLabels is list && data.optionLabels.size() >= 2 && data.optionLabels.size() <= 10
+        && data.optionLabels[0] is string && data.optionLabels[0].size() <= 100
+        && data.status in ['aperto', 'chiuso']
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPollVote(data, uid) {
+      return data.keys().hasAll(['voterUid', 'voterName', 'selectedIndices', 'updatedAt'])
+        && data.keys().hasOnly(['voterUid', 'voterName', 'selectedIndices', 'updatedAt'])
+        && isValidId(data.voterUid) && data.voterUid == uid
+        && isBoundedString(data.voterName, 1, 80)
+        && data.selectedIndices is list && data.selectedIndices.size() <= 10
+        && (data.selectedIndices.size() == 0 || data.selectedIndices[0] is int)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll(['title', 'spaceId', 'circle', 'date', 'startTime', 'endTime', 'recurrence', 'status', 'promoTextReady', 'promoGraphicReady', 'promoPublished', 'shifts', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'spaceId', 'circle', 'date', 'startTime', 'endTime', 'recurrence', 'status', 'promoTextReady', 'promoGraphicReady', 'promoPublished', 'shifts', 'notes', 'registrationEnabled', 'registrationFee', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.title, 1, 140)
+        && isValidSpace(data.spaceId)
+        && isValidCircle(data.circle)
+        && isBoundedString(data.date, 4, 20)
+        && isBoundedString(data.startTime, 4, 10)
+        && isBoundedString(data.endTime, 4, 10)
+        && data.recurrence in ['nessuna', 'settimanale', 'mensile']
+        && data.status in ['proposta', 'confermato_interno', 'pubblico']
+        && data.promoTextReady is bool
+        && data.promoGraphicReady is bool
+        && data.promoPublished is bool
+        && data.shifts is list && data.shifts.size() <= 16
+        && (data.shifts.size() == 0 || data.shifts[0] is map)
+        && isBoundedString(data.notes, 0, 400)
+        && (!('registrationEnabled' in data) || data.registrationEnabled is bool)
+        && (!('registrationFee' in data) || (data.registrationFee is number && data.registrationFee >= 0 && data.registrationFee <= 10000))
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['name', 'category', 'location', 'quantity', 'dischargeUnit', 'purchaseUnit', 'unitsPerPack', 'minThreshold', 'expiryDate', 'emptyReturnables', 'supplier', 'qrCode', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'category', 'location', 'quantity', 'dischargeUnit', 'purchaseUnit', 'unitsPerPack', 'minThreshold', 'expiryDate', 'emptyReturnables', 'supplier', 'qrCode', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.name, 1, 120)
+        && data.category in ['birra_vino', 'bevande', 'cucina_fresco', 'dispensa', 'pulizia']
+        && isBoundedString(data.location, 1, 80)
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 100000
+        && isBoundedString(data.dischargeUnit, 1, 30)
+        && isBoundedString(data.purchaseUnit, 1, 30)
+        && data.unitsPerPack is number && data.unitsPerPack >= 1 && data.unitsPerPack <= 10000
+        && data.minThreshold is number && data.minThreshold >= 0 && data.minThreshold <= 100000
+        && isBoundedString(data.expiryDate, 0, 20)
+        && data.emptyReturnables is number && data.emptyReturnables >= 0 && data.emptyReturnables <= 10000
+        && isBoundedString(data.supplier, 0, 100)
+        && isBoundedString(data.qrCode, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEquipment(data) {
+      return data.keys().hasAll(['name', 'category', 'status', 'borrowerName', 'expectedReturnDate', 'faultNote', 'location', 'qrCode', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'category', 'status', 'borrowerName', 'expectedReturnDate', 'faultNote', 'location', 'qrCode', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.name, 1, 120)
+        && data.category in ['audio_video', 'ciclofficina', 'orto', 'arredi_gazebo', 'chiavi']
+        && data.status in ['disponibile', 'in_prestito', 'manutenzione', 'smarrito']
+        && isBoundedString(data.borrowerName, 0, 80)
+        && isBoundedString(data.expectedReturnDate, 0, 20)
+        && isBoundedString(data.faultNote, 0, 300)
+        && isBoundedString(data.location, 1, 80)
+        && isBoundedString(data.qrCode, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCashEntry(data) {
+      return data.keys().hasAll(['fund', 'entryType', 'amount', 'electronicAmount', 'floatAmount', 'description', 'date', 'reimbursedFromId', 'createdByName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['fund', 'entryType', 'amount', 'electronicAmount', 'floatAmount', 'description', 'date', 'reimbursedFromId', 'createdByName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidFund(data.fund)
+        && data.entryType in ['entrata', 'uscita', 'chiusura_serata']
+        && data.amount is number && data.amount >= -1000000 && data.amount <= 1000000
+        && data.electronicAmount is number && data.electronicAmount >= 0 && data.electronicAmount <= 1000000
+        && data.floatAmount is number && data.floatAmount >= 0 && data.floatAmount <= 1000000
+        && isBoundedString(data.description, 1, 200)
+        && isBoundedString(data.date, 4, 20)
+        && isBoundedString(data.reimbursedFromId, 0, 128)
+        && isBoundedString(data.createdByName, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReimbursement(data) {
+      return data.keys().hasAll(['title', 'amount', 'fund', 'requesterUid', 'requesterName', 'date', 'receiptNote', 'receiptPreviewUrl', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'amount', 'fund', 'requesterUid', 'requesterName', 'date', 'receiptNote', 'receiptPreviewUrl', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.title, 1, 140)
+        && data.amount is number && data.amount > 0 && data.amount <= 100000
+        && isValidFund(data.fund)
+        && isValidId(data.requesterUid)
+        && isBoundedString(data.requesterName, 1, 80)
+        && isBoundedString(data.date, 4, 20)
+        && isBoundedString(data.receiptNote, 0, 240)
+        && isBoundedString(data.receiptPreviewUrl, 0, 45000)
+        && data.status in ['da_rimborsare', 'rimborsata']
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGasProduct(data) {
+      return data.keys().hasAll(['producer', 'productName', 'unit', 'price', 'available', 'deliveryDate', 'windowOpen', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['producer', 'productName', 'unit', 'price', 'available', 'deliveryDate', 'windowOpen', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.producer, 1, 100)
+        && isBoundedString(data.productName, 1, 120)
+        && isBoundedString(data.unit, 1, 30)
+        && data.price is number && data.price >= 0 && data.price <= 10000
+        && data.available is bool
+        && isBoundedString(data.deliveryDate, 4, 20)
+        && data.windowOpen is bool
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGasOrder(data) {
+      return data.keys().hasAll(['productId', 'producer', 'productName', 'unit', 'unitPrice', 'quantity', 'totalPrice', 'buyerUid', 'buyerName', 'deliveryDate', 'pickedUp', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'producer', 'productName', 'unit', 'unitPrice', 'quantity', 'totalPrice', 'buyerUid', 'buyerName', 'deliveryDate', 'pickedUp', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.productId)
+        && isBoundedString(data.producer, 1, 100)
+        && isBoundedString(data.productName, 1, 120)
+        && isBoundedString(data.unit, 1, 30)
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 10000
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 1000
+        && data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 100000
+        && isValidId(data.buyerUid)
+        && isBoundedString(data.buyerName, 1, 80)
+        && isBoundedString(data.deliveryDate, 4, 20)
+        && data.pickedUp is bool
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourse(data) {
+      return data.keys().hasAll(['title', 'teacherName', 'schedule', 'spaceId', 'suggestedFee', 'participantsCount', 'collectedTotal', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'teacherName', 'schedule', 'spaceId', 'suggestedFee', 'participantsCount', 'collectedTotal', 'status', 'enrolledMembers', 'attendanceSessions', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.title, 1, 120)
+        && isBoundedString(data.teacherName, 1, 80)
+        && isBoundedString(data.schedule, 1, 80)
+        && isValidSpace(data.spaceId)
+        && data.suggestedFee is number && data.suggestedFee >= 0 && data.suggestedFee <= 10000
+        && data.participantsCount is number && data.participantsCount >= 0 && data.participantsCount <= 1000
+        && data.collectedTotal is number && data.collectedTotal >= 0 && data.collectedTotal <= 1000000
+        && data.status in ['attivo', 'pausa', 'concluso']
+        && (!('enrolledMembers' in data) || (data.enrolledMembers is list && data.enrolledMembers.size() <= 80))
+        && (!('attendanceSessions' in data) || (data.attendanceSessions is list && data.attendanceSessions.size() <= 60))
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWikiPage(data) {
+      return data.keys().hasAll(['title', 'category', 'circle', 'content', 'version', 'fileName', 'fileType', 'fileUrl', 'updatedByName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'circle', 'content', 'version', 'fileName', 'fileType', 'fileUrl', 'updatedByName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.title, 1, 140)
+        && data.category in ['manuale_casale', 'archivio_file', 'verbali_storici']
+        && isValidCircle(data.circle)
+        && isBoundedString(data.content, 0, 12000)
+        && data.version is number && data.version >= 1 && data.version <= 1000
+        && isBoundedString(data.fileName, 0, 140)
+        && isBoundedString(data.fileType, 0, 40)
+        && isBoundedString(data.fileUrl, 0, 500)
+        && isBoundedString(data.updatedByName, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['entityType', 'entityId', 'entityName', 'action', 'deltaSummary', 'prevNumericValue', 'hasUndo', 'undone', 'actorName', 'workspaceId', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['entityType', 'entityId', 'entityName', 'action', 'deltaSummary', 'prevNumericValue', 'hasUndo', 'undone', 'actorName', 'workspaceId', 'createdBy', 'createdAt'])
+        && data.entityType in ['inventory', 'cash', 'equipment', 'event', 'task']
+        && isBoundedString(data.entityId, 1, 128)
+        && isBoundedString(data.entityName, 1, 140)
+        && isBoundedString(data.action, 1, 80)
+        && isBoundedString(data.deltaSummary, 1, 200)
+        && data.prevNumericValue is number
+        && data.hasUndo is bool
+        && data.undone is bool
+        && isBoundedString(data.actorName, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'appName', 'appSubtitle',
+          'primaryColor', 'primaryTextColor', 'secondaryColor', 'heroBgColor',
+          'backgroundColor', 'surfaceColor', 'sidebarColor',
+          'textPrimaryColor', 'textMutedColor', 'borderColor',
+          'dangerColor', 'warningColor',
+          'circleLabels', 'spaceLabels', 'fundLabels',
+          'workspaceId', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'appName', 'appSubtitle',
+          'primaryColor', 'primaryTextColor', 'secondaryColor', 'heroBgColor',
+          'backgroundColor', 'surfaceColor', 'sidebarColor',
+          'textPrimaryColor', 'textMutedColor', 'borderColor',
+          'dangerColor', 'warningColor',
+          'circleLabels', 'spaceLabels', 'fundLabels', 'navLabels', 'apsConfig',
+          'workspaceId', 'updatedBy', 'updatedAt'
+        ])
+        && isBoundedString(data.appName, 1, 60)
+        && isBoundedString(data.appSubtitle, 0, 140)
+        && isValidHexColor(data.primaryColor)
+        && isValidHexColor(data.primaryTextColor)
+        && isValidHexColor(data.secondaryColor)
+        && isValidHexColor(data.heroBgColor)
+        && isValidHexColor(data.backgroundColor)
+        && isValidHexColor(data.surfaceColor)
+        && isValidHexColor(data.sidebarColor)
+        && isValidHexColor(data.textPrimaryColor)
+        && isValidHexColor(data.textMutedColor)
+        && isValidHexColor(data.borderColor)
+        && isValidHexColor(data.dangerColor)
+        && isValidHexColor(data.warningColor)
+        && data.circleLabels is map && data.circleLabels.size() <= 12
+        && data.spaceLabels is map && data.spaceLabels.size() <= 12
+        && data.fundLabels is map && data.fundLabels.size() <= 12
+        && (!('navLabels' in data) || (data.navLabels is map && data.navLabels.size() <= 10))
+        && (!('apsConfig' in data) || (data.apsConfig is map && data.apsConfig.size() <= 24))
+        && isValidWorkspace(data)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'addedBy', 'createdAt'])
+        && isValidId(data.uid) && data.uid == uid
+        && isBoundedString(data.displayName, 1, 80)
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidApsMember(data) {
+      return data.keys().hasAll([
+          'memberNumber', 'fullName', 'fiscalCode', 'birthDate', 'birthPlace', 'address',
+          'email', 'phone', 'category', 'status', 'applicationDate', 'admissionDate',
+          'cardExpiry', 'annualFee', 'privacyAccepted', 'renewals', 'lastReminderSentAt',
+          'notes', 'ownerUid', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberNumber', 'fullName', 'fiscalCode', 'birthDate', 'birthPlace', 'address',
+          'email', 'phone', 'category', 'status', 'applicationDate', 'admissionDate',
+          'cardExpiry', 'annualFee', 'privacyAccepted', 'renewals', 'lastReminderSentAt',
+          'notes', 'ownerUid', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.memberNumber is int && data.memberNumber >= 0 && data.memberNumber <= 1000000
+        && isBoundedString(data.fullName, 2, 100)
+        && isBoundedString(data.fiscalCode, 0, 20)
+        && isBoundedString(data.birthDate, 0, 20)
+        && isBoundedString(data.birthPlace, 0, 80)
+        && isBoundedString(data.address, 0, 160)
+        && isBoundedString(data.email, 0, 120)
+        && isBoundedString(data.phone, 0, 30)
+        && data.category in ['ordinario', 'fondatore', 'volontario', 'sostenitore']
+        && data.status in ['in_attesa', 'attivo', 'scaduto', 'receduto', 'decaduto']
+        && isBoundedString(data.applicationDate, 4, 20)
+        && isBoundedString(data.admissionDate, 0, 20)
+        && isBoundedString(data.cardExpiry, 0, 20)
+        && data.annualFee is number && data.annualFee >= 0 && data.annualFee <= 10000
+        && data.privacyAccepted is bool
+        && data.renewals is list && data.renewals.size() <= 30
+        && (data.renewals.size() == 0 || data.renewals[0] is map)
+        && isBoundedString(data.lastReminderSentAt, 0, 30)
+        && isBoundedString(data.notes, 0, 300)
+        && isBoundedString(data.ownerUid, 0, 128)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApsPayment(data) {
+      return data.keys().hasAll([
+          'receiptNumber', 'memberId', 'memberOwnerUid', 'memberName', 'memberFiscalCode',
+          'amount', 'method', 'paymentDate', 'year', 'causal', 'status', 'externalRef',
+          'etsSection', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'receiptNumber', 'memberId', 'memberOwnerUid', 'memberName', 'memberFiscalCode',
+          'amount', 'method', 'paymentDate', 'year', 'causal', 'status', 'externalRef',
+          'etsSection', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(data.receiptNumber, 1, 40)
+        && isValidId(data.memberId)
+        && isBoundedString(data.memberOwnerUid, 0, 128)
+        && isBoundedString(data.memberName, 1, 100)
+        && isBoundedString(data.memberFiscalCode, 0, 20)
+        && data.amount is number && data.amount > 0 && data.amount <= 100000
+        && data.method in ['carta_online', 'bonifico', 'satispay', 'contanti', 'pos']
+        && isBoundedString(data.paymentDate, 4, 20)
+        && data.year is int && data.year >= 2000 && data.year <= 2100
+        && isBoundedString(data.causal, 1, 160)
+        && data.status in ['pagato', 'in_attesa', 'rimborsato']
+        && isBoundedString(data.externalRef, 0, 100)
+        && data.etsSection in ['A_interesse_generale', 'B_attivita_diverse', 'C_raccolta_fondi']
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApsCommunication(data) {
+      return data.keys().hasAll([
+          'subject', 'channel', 'audience', 'body', 'recipientsCount',
+          'sentByName', 'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'subject', 'channel', 'audience', 'body', 'recipientsCount',
+          'attachmentUrl', 'mailingListName',
+          'sentByName', 'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && isBoundedString(data.subject, 1, 140)
+        && data.channel in ['email', 'sms', 'whatsapp']
+        && data.audience in ['tutti_attivi', 'in_scadenza', 'scaduti', 'volontari', 'singolo', 'lista_personalizzata']
+        && isBoundedString(data.body, 1, 3000)
+        && data.recipientsCount is int && data.recipientsCount >= 0 && data.recipientsCount <= 10000
+        && (!('attachmentUrl' in data) || isBoundedString(data.attachmentUrl, 0, 500))
+        && (!('mailingListName' in data) || isBoundedString(data.mailingListName, 0, 80))
+        && isBoundedString(data.sentByName, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidApsInvoice(data) {
+      return data.keys().hasAll([
+          'invoiceNumber', 'documentType', 'format', 'issueDate', 'recipientName', 'recipientTaxId',
+          'recipientSdiCode', 'recipientPec', 'recipientEmail', 'recipientAddress', 'description',
+          'netAmount', 'vatRate', 'vatAmount', 'totalAmount', 'regime', 'paymentMethod', 'status',
+          'sentViaEmailAt', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceNumber', 'documentType', 'format', 'issueDate', 'recipientName', 'recipientTaxId',
+          'recipientSdiCode', 'recipientPec', 'recipientEmail', 'recipientAddress', 'description',
+          'netAmount', 'vatRate', 'vatAmount', 'totalAmount', 'regime', 'paymentMethod', 'status',
+          'sentViaEmailAt', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(data.invoiceNumber, 1, 40)
+        && data.documentType in ['TD01', 'TD04', 'TD06']
+        && data.format in ['FPR12', 'FPA12']
+        && isBoundedString(data.issueDate, 4, 20)
+        && isBoundedString(data.recipientName, 1, 120)
+        && isBoundedString(data.recipientTaxId, 0, 30)
+        && isBoundedString(data.recipientSdiCode, 0, 10)
+        && isBoundedString(data.recipientPec, 0, 120)
+        && isBoundedString(data.recipientEmail, 0, 120)
+        && isBoundedString(data.recipientAddress, 0, 160)
+        && isBoundedString(data.description, 1, 300)
+        && data.netAmount is number && data.netAmount >= 0 && data.netAmount <= 1000000
+        && data.vatRate is number && data.vatRate >= 0 && data.vatRate <= 30
+        && data.vatAmount is number && data.vatAmount >= 0 && data.vatAmount <= 500000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1500000
+        && data.regime in ['L398_91', 'esente_art10', 'fuori_campo', 'ordinario']
+        && data.paymentMethod in ['bonifico', 'pos', 'contanti', 'carta_online']
+        && data.status in ['bozza', 'emessa', 'inviata_sdi', 'pagata']
+        && isBoundedString(data.sentViaEmailAt, 0, 30)
+        && isBoundedString(data.notes, 0, 300)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApsAccessLog(data) {
+      return data.keys().hasAll([
+          'eventId', 'eventTitle', 'memberId', 'memberNumber', 'memberName',
+          'scannedCode', 'result', 'checkedDate', 'checkedByName',
+          'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'eventId', 'eventTitle', 'memberId', 'memberNumber', 'memberName',
+          'scannedCode', 'result', 'checkedDate', 'checkedByName',
+          'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && isBoundedString(data.eventId, 0, 128)
+        && isBoundedString(data.eventTitle, 1, 140)
+        && isBoundedString(data.memberId, 0, 128)
+        && data.memberNumber is int && data.memberNumber >= 0 && data.memberNumber <= 1000000
+        && isBoundedString(data.memberName, 1, 100)
+        && isBoundedString(data.scannedCode, 1, 160)
+        && data.result in ['consentito', 'scaduto', 'non_trovato']
+        && isBoundedString(data.checkedDate, 4, 30)
+        && isBoundedString(data.checkedByName, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidApsEventRegistration(data) {
+      return data.keys().hasAll([
+          'eventId', 'eventTitle', 'eventDate', 'attendeeName', 'attendeeEmail', 'attendeePhone',
+          'memberId', 'ownerUid', 'feeAmount', 'paymentStatus', 'paymentMethod',
+          'checkedIn', 'syncedToCash', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'eventId', 'eventTitle', 'eventDate', 'attendeeName', 'attendeeEmail', 'attendeePhone',
+          'memberId', 'ownerUid', 'feeAmount', 'paymentStatus', 'paymentMethod',
+          'checkedIn', 'syncedToCash', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.eventId)
+        && isBoundedString(data.eventTitle, 1, 140)
+        && isBoundedString(data.eventDate, 4, 20)
+        && isBoundedString(data.attendeeName, 2, 100)
+        && isBoundedString(data.attendeeEmail, 0, 120)
+        && isBoundedString(data.attendeePhone, 0, 30)
+        && isBoundedString(data.memberId, 0, 128)
+        && isBoundedString(data.ownerUid, 0, 128)
+        && data.feeAmount is number && data.feeAmount >= 0 && data.feeAmount <= 10000
+        && data.paymentStatus in ['gratuito', 'da_pagare', 'pagato']
+        && data.paymentMethod in ['carta_online', 'bonifico', 'satispay', 'contanti', 'pos', 'nessuno']
+        && data.checkedIn is bool
+        && data.syncedToCash is bool
+        && isBoundedString(data.notes, 0, 300)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApsPrivateMessage(data) {
+      return data.keys().hasAll([
+          'threadOwnerUid', 'threadOwnerName', 'senderUid', 'senderName', 'senderRole',
+          'text', 'attachmentUrl', 'readByAdmin', 'readByMember',
+          'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'threadOwnerUid', 'threadOwnerName', 'senderUid', 'senderName', 'senderRole',
+          'text', 'attachmentUrl', 'readByAdmin', 'readByMember',
+          'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && isValidId(data.threadOwnerUid)
+        && isBoundedString(data.threadOwnerName, 1, 100)
+        && isValidId(data.senderUid)
+        && isBoundedString(data.senderName, 1, 100)
+        && data.senderRole in ['socio', 'direttivo']
+        && isBoundedString(data.text, 1, 2000)
+        && isBoundedString(data.attachmentUrl, 0, 500)
+        && data.readByAdmin is bool
+        && data.readByMember is bool
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidApsDocument(data) {
+      return data.keys().hasAll([
+          'docType', 'category', 'title', 'content', 'fileName', 'fileUrl',
+          'memberId', 'memberName', 'memberOwnerUid', 'updatedByName',
+          'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'docType', 'category', 'title', 'content', 'fileName', 'fileUrl',
+          'memberId', 'memberName', 'memberOwnerUid', 'updatedByName',
+          'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.docType in ['modello', 'documento', 'documento_socio']
+        && data.category in ['verbale_assemblea', 'verbale_direttivo', 'ammissione', 'convocazione', 'privacy_gdpr', 'documento_identita', 'certificato', 'altro']
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.content, 0, 20000)
+        && isBoundedString(data.fileName, 0, 140)
+        && isBoundedString(data.fileUrl, 0, 60000)
+        && isBoundedString(data.memberId, 0, 128)
+        && isBoundedString(data.memberName, 0, 100)
+        && isBoundedString(data.memberOwnerUid, 0, 128)
+        && isBoundedString(data.updatedByName, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApsDeadline(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'dueDate', 'reminderDays', 'status', 'assignedTo', 'notes',
+          'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'dueDate', 'reminderDays', 'status', 'assignedTo', 'notes',
+          'workspaceId', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(data.title, 1, 140)
+        && data.category in ['runts', 'fiscale', 'tesseramento', 'assicurazione', 'assemblea', 'altro']
+        && isBoundedString(data.dueDate, 4, 20)
+        && data.reminderDays is int && data.reminderDays >= 0 && data.reminderDays <= 180
+        && data.status in ['da_fare', 'completata']
+        && isBoundedString(data.assignedTo, 0, 80)
+        && isBoundedString(data.notes, 0, 400)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudSnapshot(data) {
+      return data.keys().hasAll([
+          'label', 'createdByName', 'ownerUid', 'summary', 'itemCount',
+          'payloadJson', 'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'label', 'createdByName', 'ownerUid', 'summary', 'itemCount',
+          'payloadJson', 'workspaceId', 'createdBy', 'createdAt'
+        ])
+        && isBoundedString(data.label, 1, 120)
+        && isBoundedString(data.createdByName, 1, 80)
+        && isValidId(data.ownerUid)
+        && isBoundedString(data.summary, 0, 240)
+        && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 100000
+        && isBoundedString(data.payloadJson, 2, 200000)
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Admin Registry (managed strictly by existing Admins) ---
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isAdmin() && isValidId(uid)
+        && isValidAdminRecord(incoming(), uid)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // --- Workspace Branding, Colors & Labels Settings ---
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isVerified();
+      allow list: if isAdmin() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isAdmin() && isValidId(settingId)
+        && isValidSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(settingId)
+        && isValidSettings(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'appName', 'appSubtitle',
+          'primaryColor', 'primaryTextColor', 'secondaryColor', 'heroBgColor',
+          'backgroundColor', 'surfaceColor', 'sidebarColor',
+          'textPrimaryColor', 'textMutedColor', 'borderColor',
+          'dangerColor', 'warningColor',
+          'circleLabels', 'spaceLabels', 'fundLabels', 'navLabels', 'apsConfig',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- 1. Collective Directory (Public Non-PII) ---
+    match /members/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isCollectiveMember());
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isVerified() && isValidId(uid) && request.auth.uid == uid
+        && isValidMember(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(uid)
+        && isValidMember(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'circle', 'roleLabel', 'skills', 'isActive', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // --- 1b. Isolated PII & Tesseramento ---
+    match /memberPrivate/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && resource.data.ownerId is string;
+      allow create: if isVerified() && isValidId(uid) && request.auth.uid == uid
+        && isValidMemberPrivate(incoming(), uid)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(uid)
+        && isValidMemberPrivate(incoming(), uid)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'cardNumber', 'cardExpiry', 'emergencyNote', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    // --- External Contacts ---
+    match /externalContacts/{contactId} {
+      allow get: if isValidId(contactId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(contactId)
+        && isValidExternalContact(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(contactId)
+        && isValidExternalContact(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'contactInfo', 'notes', 'updatedAt'])
+        );
+      allow delete: if isValidId(contactId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- Assemblies & Active Minutes ---
+    match /assemblies/{assemblyId} {
+      allow get: if isValidId(assemblyId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(assemblyId)
+        && isValidAssembly(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(assemblyId)
+        && isValidAssembly(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().status != 'approvato' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'circle', 'status', 'odgItems', 'blocks', 'updatedAt']))
+        );
+      allow delete: if isValidId(assemblyId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- Tasks Board ---
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(taskId)
+        && isValidTask(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(taskId)
+        && isValidTask(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['comments', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'circle', 'assigneeName', 'dueDate', 'status', 'comments', 'updatedAt'])
+        );
+      allow delete: if isValidId(taskId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- Async Polls & Subcollection Votes ---
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(pollId)
+        && isValidPoll(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(pollId)
+        && isValidPoll(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().status != 'chiuso' && existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'circle', 'pollType', 'optionLabels', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(pollId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+
+      match /votes/{uid} {
+        allow get: if isValidId(pollId) && isValidId(uid) && isCollectiveMember()
+          && exists(/databases/$(database)/documents/polls/$(pollId));
+        allow list: if isValidId(pollId) && isCollectiveMember()
+          && resource.data.voterUid is string
+          && exists(/databases/$(database)/documents/polls/$(pollId));
+        allow create: if isValidId(pollId) && isValidId(uid) && isCollectiveMember()
+          && request.auth.uid == uid
+          && isValidPollVote(incoming(), uid)
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'aperto';
+        allow update: if isValidId(pollId) && isValidId(uid) && isCollectiveMember()
+          && request.auth.uid == uid
+          && isValidPollVote(incoming(), uid)
+          && incoming().voterUid == existing().voterUid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['voterName', 'selectedIndices', 'updatedAt'])
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'aperto';
+        allow delete: if isValidId(pollId) && isValidId(uid) && isCollectiveMember() && (request.auth.uid == uid || isAdmin());
+      }
+    }
+
+    // --- 2. Events, Rooms & Volunteer Shifts ---
+    match /events/{eventId} {
+      allow get: if isValidId(eventId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['shifts', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['promoTextReady', 'promoGraphicReady', 'promoPublished', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'spaceId', 'circle', 'date', 'startTime', 'endTime', 'recurrence', 'status', 'shifts', 'notes', 'registrationEnabled', 'registrationFee', 'updatedAt'])
+        );
+      allow delete: if isValidId(eventId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- 3A. Consumable Inventory ---
+    match /inventoryItems/{itemId} {
+      allow get: if isValidId(itemId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['emptyReturnables', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'location', 'quantity', 'dischargeUnit', 'purchaseUnit', 'unitsPerPack', 'minThreshold', 'expiryDate', 'emptyReturnables', 'supplier', 'updatedAt'])
+        );
+      allow delete: if isValidId(itemId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- 3B. Equipment & Lending Register ---
+    match /equipment/{equipmentId} {
+      allow get: if isValidId(equipmentId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(equipmentId)
+        && isValidEquipment(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(equipmentId)
+        && isValidEquipment(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'borrowerName', 'expectedReturnDate', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'faultNote', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'location', 'status', 'borrowerName', 'expectedReturnDate', 'faultNote', 'updatedAt'])
+        );
+      allow delete: if isValidId(equipmentId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- 4A. Prima Nota / Cash Entries ---
+    match /cashEntries/{entryId} {
+      allow get: if isValidId(entryId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(entryId)
+        && isValidCashEntry(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(entryId)
+        && isValidCashEntry(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['amount', 'description', 'updatedAt']))
+        );
+      allow delete: if isValidId(entryId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- 4B. Reimbursements ---
+    match /reimbursements/{reimbId} {
+      allow get: if isValidId(reimbId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(reimbId)
+        && isValidReimbursement(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().requesterUid == request.auth.uid
+        && incoming().status == 'da_rimborsare'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(reimbId)
+        && isValidReimbursement(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().status == 'da_rimborsare' && incoming().status == 'rimborsata' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(reimbId) && isCollectiveMember() && ((existing().createdBy == request.auth.uid && existing().status == 'da_rimborsare') || isAdmin());
+    }
+
+    // --- 4C. GAS Catalog ---
+    match /gasCatalog/{productId} {
+      allow get: if isValidId(productId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(productId)
+        && isValidGasProduct(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(productId)
+        && isValidGasProduct(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['price', 'available', 'windowOpen', 'deliveryDate', 'updatedAt'])
+        );
+      allow delete: if isValidId(productId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- 4D. GAS Orders ---
+    match /gasOrders/{orderId} {
+      allow get: if isValidId(orderId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(orderId)
+        && isValidGasOrder(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().buyerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/gasCatalog/$(incoming().productId));
+      allow update: if isCollectiveMember() && isValidId(orderId)
+        && isValidGasOrder(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().buyerUid == existing().buyerUid
+        && incoming().productId == existing().productId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['pickedUp', 'updatedAt']) ||
+          (existing().buyerUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'totalPrice', 'updatedAt']))
+        );
+      allow delete: if isValidId(orderId) && isCollectiveMember() && (existing().buyerUid == request.auth.uid || isAdmin());
+    }
+
+    // --- 4E. Courses & Subscriptions ---
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(courseId)
+        && isValidCourse(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(courseId)
+        && isValidCourse(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount', 'collectedTotal', 'status', 'enrolledMembers', 'attendanceSessions', 'updatedAt'])
+        );
+      allow delete: if isValidId(courseId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- 5. Wiki Manuals & Sovereign Versioned Archive ---
+    match /wikiPages/{pageId} {
+      allow get: if isValidId(pageId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(pageId)
+        && isValidWikiPage(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(pageId)
+        && isValidWikiPage(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'version', 'fileName', 'fileType', 'fileUrl', 'updatedByName', 'updatedAt'])
+        );
+      allow delete: if isValidId(pageId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // --- 7. Gentle Traceability Audit Log ---
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().undone == false
+        && incoming().createdAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().undone == false && incoming().undone == true && incoming().diff(existing()).affectedKeys().hasOnly(['undone']))
+        );
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // --- 8. APS / RUNTS Digital Libro Soci (Strict PII Isolation) ---
+    match /apsMembers/{memberId} {
+      allow get: if isValidId(memberId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if (isAdmin() && resource.data.workspaceId == 'lsa-100celle')
+        || (isVerified() && resource.data.ownerUid == request.auth.uid && resource.data.workspaceId == 'lsa-100celle');
+      allow create: if isValidId(memberId)
+        && isValidApsMember(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isVerified() && incoming().ownerUid == request.auth.uid && incoming().status == 'in_attesa' && incoming().memberNumber == 0 && incoming().privacyAccepted == true)
+        );
+      allow update: if isAdmin() && isValidId(memberId)
+        && isValidApsMember(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    // --- 9. APS Membership Payments & Automatic Receipts ---
+    match /apsPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isVerified() && existing().memberOwnerUid == request.auth.uid));
+      allow list: if (isAdmin() && resource.data.workspaceId == 'lsa-100celle')
+        || (isVerified() && resource.data.memberOwnerUid == request.auth.uid && resource.data.workspaceId == 'lsa-100celle');
+      allow create: if isValidId(paymentId)
+        && isValidApsPayment(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/apsMembers/$(incoming().memberId))
+        && (
+          isAdmin() ||
+          (isVerified() && incoming().memberOwnerUid == request.auth.uid && incoming().status == 'in_attesa')
+        );
+      allow update: if isAdmin() && isValidId(paymentId)
+        && isValidApsPayment(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    // --- 10. APS Member Communications Log (Admin Only) ---
+    match /apsCommunications/{commId} {
+      allow get: if isValidId(commId) && isAdmin() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isAdmin() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isAdmin() && isValidId(commId)
+        && isValidApsCommunication(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(commId);
+    }
+
+    // --- 11. APS Electronic Invoices SDI (Admin Only) ---
+    match /apsInvoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isAdmin() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isAdmin() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isAdmin() && isValidId(invoiceId)
+        && isValidApsInvoice(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(invoiceId)
+        && isValidApsInvoice(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+
+    // --- 12. APS QR Entrance Access Control Logs (Admin Only) ---
+    match /apsAccessLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isAdmin() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isAdmin() && isValidId(logId)
+        && isValidApsAccessLog(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // --- 13. APS Online Event Registrations & Fee Collection (PII-Isolated) ---
+    match /apsEventRegistrations/{regId} {
+      allow get: if isValidId(regId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid && existing().workspaceId == 'lsa-100celle'));
+      allow list: if (isAdmin() && resource.data.workspaceId == 'lsa-100celle')
+        || (isVerified() && resource.data.ownerUid == request.auth.uid && resource.data.workspaceId == 'lsa-100celle');
+      allow create: if isValidId(regId)
+        && isValidApsEventRegistration(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/events/$(incoming().eventId))
+        && (
+          isAdmin() ||
+          (isVerified() && incoming().ownerUid == request.auth.uid && incoming().paymentStatus != 'pagato' && incoming().checkedIn == false && incoming().syncedToCash == false)
+        );
+      allow update: if isAdmin() && isValidId(regId)
+        && isValidApsEventRegistration(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(regId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid && existing().paymentStatus != 'pagato'));
+    }
+
+    // --- 14. APS Private Chat Member <-> Direttivo (Strict Thread Isolation) ---
+    match /apsPrivateMessages/{msgId} {
+      allow get: if isValidId(msgId) && (isAdmin() || (isVerified() && existing().threadOwnerUid == request.auth.uid && existing().workspaceId == 'lsa-100celle'));
+      allow list: if (isAdmin() && resource.data.workspaceId == 'lsa-100celle')
+        || (isVerified() && resource.data.threadOwnerUid == request.auth.uid && resource.data.workspaceId == 'lsa-100celle');
+      allow create: if isValidId(msgId)
+        && isValidApsPrivateMessage(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().senderRole == 'direttivo') ||
+          (isVerified() && incoming().threadOwnerUid == request.auth.uid && incoming().senderRole == 'socio')
+        );
+      allow update: if isValidId(msgId)
+        && isValidApsPrivateMessage(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().threadOwnerUid == existing().threadOwnerUid
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['readByAdmin'])) ||
+          (isVerified() && existing().threadOwnerUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['readByMember']))
+        );
+      allow delete: if isAdmin() && isValidId(msgId);
+    }
+
+    // --- 15. APS Templates, Documents & Member Uploaded Files (Strict PII Isolation) ---
+    match /apsDocuments/{docId} {
+      allow get: if isValidId(docId) && (
+        (isAdmin() && existing().workspaceId == 'lsa-100celle') ||
+        (isVerified() && existing().docType == 'documento_socio' && existing().memberOwnerUid == request.auth.uid && existing().workspaceId == 'lsa-100celle')
+      );
+      allow list: if (isAdmin() && resource.data.workspaceId == 'lsa-100celle')
+        || (isVerified() && resource.data.docType == 'documento_socio' && resource.data.memberOwnerUid == request.auth.uid && resource.data.workspaceId == 'lsa-100celle');
+      allow create: if isValidId(docId)
+        && isValidApsDocument(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isVerified() && incoming().docType == 'documento_socio' && incoming().memberOwnerUid == request.auth.uid)
+        );
+      allow update: if isValidId(docId)
+        && isValidApsDocument(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isVerified() && existing().docType == 'documento_socio' && existing().memberOwnerUid == request.auth.uid && incoming().docType == 'documento_socio' && incoming().memberOwnerUid == request.auth.uid)
+        );
+      allow delete: if isValidId(docId) && (
+        isAdmin() ||
+        (isVerified() && existing().docType == 'documento_socio' && existing().memberOwnerUid == request.auth.uid)
+      );
+    }
+
+    // --- 16. APS Agenda & RUNTS Compliance Deadlines (Admin Only) ---
+    match /apsDeadlines/{deadlineId} {
+      allow get: if isValidId(deadlineId) && isAdmin() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isAdmin() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isAdmin() && isValidId(deadlineId)
+        && isValidApsDeadline(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(deadlineId)
+        && isValidApsDeadline(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(deadlineId);
+    }
+
+    // --- 17. Online Cloud Save Snapshots (Admin sees all; verified members see/manage only their own) ---
+    match /cloudSnapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId) && (
+        (isAdmin() && existing().workspaceId == 'lsa-100celle') ||
+        (isCollectiveMember() && existing().ownerUid == request.auth.uid && existing().workspaceId == 'lsa-100celle')
+      );
+      allow list: if (isAdmin() && resource.data.workspaceId == 'lsa-100celle')
+        || (isCollectiveMember() && resource.data.ownerUid == request.auth.uid && resource.data.workspaceId == 'lsa-100celle');
+      allow create: if isCollectiveMember() && isValidId(snapshotId)
+        && isValidCloudSnapshot(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(snapshotId) && (
+        isAdmin() ||
+        (isCollectiveMember() && existing().ownerUid == request.auth.uid)
+      );
+    }
+  }
+}

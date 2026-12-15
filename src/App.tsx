@@ -1,0 +1,1497 @@
+import React, { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  BadgeCheck,
+  Bike,
+  BookOpen,
+  Calendar,
+  Cloud,
+  Database,
+  Landmark,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  Pencil,
+  QrCode,
+  Search,
+  Shield,
+  Sprout,
+  Tablet,
+  UserRound,
+  Users,
+  UtensilsCrossed,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {
+  auth,
+  completeRedirectSignIn,
+  db,
+  handleFirestoreError,
+  OperationType,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
+import type {
+  ApsAccessLog,
+  ApsCommunication,
+  ApsDeadline,
+  ApsDocumentItem,
+  ApsEventRegistration,
+  ApsInvoice,
+  ApsMember,
+  ApsPayment,
+  ApsPrivateMessage,
+  Assembly,
+  AuditLogItem,
+  CasaleEvent,
+  CashEntry,
+  CircleId,
+  CloudSnapshot,
+  CourseItem,
+  EquipmentItem,
+  ExternalContact,
+  GasOrder,
+  GasProduct,
+  InventoryItem,
+  Member,
+  NavSection,
+  PollItem,
+  ReimbursementItem,
+  TaskItem,
+  WikiPage,
+  WorkspaceSettings,
+} from './types';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  CIRCLES,
+  DEFAULT_APS_CONFIG,
+  DEFAULT_NAV_LABELS,
+  DEFAULT_SETTINGS,
+  getCircleShort,
+  getNavLabel,
+  syncActiveSettings,
+  WORKSPACE_ID,
+} from './types';
+import { OverviewView } from './components/OverviewView';
+import { GovernanceView } from './components/GovernanceView';
+import { SpacesView } from './components/SpacesView';
+import { ApsSuiteView } from './components/ApsSuiteView';
+import { PublicEnrollmentView } from './components/PublicEnrollmentView';
+import { PublicEventRegView } from './components/PublicEventRegView';
+import { InventoryView } from './components/InventoryView';
+import { EconomyView } from './components/EconomyView';
+import { SovereigntyView, WikiView } from './components/WikiAndSovereigntyView';
+import { AdminView } from './components/AdminView';
+import { KioskModeView } from './components/KioskModeView';
+import { UniversalSearchModal } from './components/UniversalSearchModal';
+import { CloudSaveModal } from './components/CloudSaveModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import {
+  getGuestWorkspaceData,
+  GUEST_UID,
+  loadGuestModeFlag,
+  loadGuestName,
+  saveGuestModeFlag,
+  saveGuestName,
+} from './utils/guestWorkspace';
+
+const BASE_NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'overview', label: 'Quadro Operativo', icon: LayoutDashboard },
+  { id: 'governance', label: 'Governance & Assemblee', icon: Users },
+  { id: 'spaces', label: 'Spazi, Calendario & Turni', icon: Calendar },
+  { id: 'aps', label: 'APS, Soci & RUNTS', icon: BadgeCheck },
+  { id: 'inventory', label: 'Magazzino QR & Prestiti', icon: Package },
+  { id: 'economy', label: 'Cassa, Rimborsi & GAS', icon: Wallet },
+  { id: 'wiki', label: 'Manuale Casale & Archivio', icon: BookOpen },
+  { id: 'sovereignty', label: 'Backup & Log Modifiche', icon: Database },
+];
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [guestMode, setGuestMode] = useState<boolean>(() => loadGuestModeFlag());
+  const [guestName, setGuestName] = useState<string>(() => loadGuestName());
+  const [guestNameInput, setGuestNameInput] = useState<string>(() => loadGuestName());
+  const [memberReady, setMemberReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
+  const [section, setSection] = useState<NavSection>('overview');
+  const [adminInitialTab, setAdminInitialTab] = useState<'theme' | 'labels' | 'users' | 'backend'>('theme');
+  const [activeCircle, setActiveCircle] = useState<CircleId | 'all'>('all');
+  const [kioskMode, setKioskMode] = useState(false);
+  const [enrollmentMode, setEnrollmentMode] = useState(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('iscrizione') === '1'
+  );
+  const [eventRegId, setEventRegId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('evento') : null
+  );
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [toast, setToast] = useState('');
+
+  // Collective Firestore state
+  const [members, setMembers] = useState<Member[]>([]);
+  const [contacts, setContacts] = useState<ExternalContact[]>([]);
+  const [assemblies, setAssemblies] = useState<Assembly[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [polls, setPolls] = useState<PollItem[]>([]);
+  const [events, setEvents] = useState<CasaleEvent[]>([]);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [equipment, setEquipment] = useState<EquipmentItem[]>([]);
+  const [cashEntries, setCashEntries] = useState<CashEntry[]>([]);
+  const [reimbursements, setReimbursements] = useState<ReimbursementItem[]>([]);
+  const [gasCatalog, setGasCatalog] = useState<GasProduct[]>([]);
+  const [gasOrders, setGasOrders] = useState<GasOrder[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [wikiPages, setWikiPages] = useState<WikiPage[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [apsMembers, setApsMembers] = useState<ApsMember[]>([]);
+  const [apsPayments, setApsPayments] = useState<ApsPayment[]>([]);
+  const [apsCommunications, setApsCommunications] = useState<ApsCommunication[]>([]);
+  const [apsInvoices, setApsInvoices] = useState<ApsInvoice[]>([]);
+  const [apsAccessLogs, setApsAccessLogs] = useState<ApsAccessLog[]>([]);
+  const [apsEventRegistrations, setApsEventRegistrations] = useState<ApsEventRegistration[]>([]);
+  const [apsPrivateMessages, setApsPrivateMessages] = useState<ApsPrivateMessage[]>([]);
+  const [apsDocuments, setApsDocuments] = useState<ApsDocumentItem[]>([]);
+  const [apsDeadlines, setApsDeadlines] = useState<ApsDeadline[]>([]);
+  const [cloudSnapshots, setCloudSnapshots] = useState<CloudSnapshot[]>([]);
+
+  const closeEnrollmentMode = () => {
+    setEnrollmentMode(false);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('iscrizione')) {
+        url.searchParams.delete('iscrizione');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    }
+  };
+
+  const closeEventRegMode = () => {
+    setEventRegId(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('evento')) {
+        url.searchParams.delete('evento');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    }
+  };
+
+  const applyThemeTokens = (next: WorkspaceSettings) => {
+    syncActiveSettings(next);
+    const root = document.documentElement.style;
+    root.setProperty('--brand-primary', next.primaryColor || DEFAULT_SETTINGS.primaryColor);
+    root.setProperty('--brand-primary-text', next.primaryTextColor || DEFAULT_SETTINGS.primaryTextColor);
+    root.setProperty('--brand-secondary', next.secondaryColor || DEFAULT_SETTINGS.secondaryColor);
+    root.setProperty('--brand-hero-bg', next.heroBgColor || DEFAULT_SETTINGS.heroBgColor);
+    root.setProperty('--brand-bg', next.backgroundColor || DEFAULT_SETTINGS.backgroundColor);
+    root.setProperty('--brand-surface', next.surfaceColor || DEFAULT_SETTINGS.surfaceColor);
+    root.setProperty('--brand-sidebar', next.sidebarColor || DEFAULT_SETTINGS.sidebarColor);
+    root.setProperty('--brand-text', next.textPrimaryColor || DEFAULT_SETTINGS.textPrimaryColor);
+    root.setProperty('--brand-text-muted', next.textMutedColor || DEFAULT_SETTINGS.textMutedColor);
+    root.setProperty('--brand-border', next.borderColor || DEFAULT_SETTINGS.borderColor);
+    root.setProperty('--brand-danger', next.dangerColor || DEFAULT_SETTINGS.dangerColor);
+    root.setProperty('--brand-warning', next.warningColor || DEFAULT_SETTINGS.warningColor);
+    document.title = `${next.appName || DEFAULT_SETTINGS.appName} — Gestionale Operativo`;
+  };
+
+  useEffect(() => {
+    applyThemeTokens(settings);
+  }, [settings]);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Ctrl+K / Cmd+K global shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Notify gently when a Guest attempts a cloud write
+  useEffect(() => {
+    const onGuestWrite = () => {
+      setToast("Modalità Ospite: tocca 'Salva Online' per accedere con Google e salvare nel Cloud.");
+    };
+    window.addEventListener('lsa-guest-write-blocked', onGuestWrite);
+    return () => window.removeEventListener('lsa-guest-write-blocked', onGuestWrite);
+  }, []);
+
+  // Auth listener, automatic collective membership & admin verification
+  useEffect(() => {
+    completeRedirectSignIn();
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      setMemberReady(false);
+      setIsAdmin(false);
+      if (!nextUser) return;
+
+      // Signed in with Google -> exit Guest Mode automatically
+      setGuestMode(false);
+      saveGuestModeFlag(false);
+
+      try {
+        const ref = doc(db, 'members', nextUser.uid);
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          await setDoc(ref, {
+            uid: nextUser.uid,
+            displayName: (nextUser.displayName || nextUser.email?.split('@')[0] || 'Volontario').slice(0, 80),
+            circle: 'assemblea',
+            roleLabel: 'Volontario',
+            skills: [],
+            isActive: true,
+            workspaceId: WORKSPACE_ID,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        setMemberReady(true);
+
+        if (nextUser.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+          setIsAdmin(true);
+        } else {
+          const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
+          setIsAdmin(adminSnap.exists());
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `members/${nextUser.uid}`);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Populate demo workspace immediately when exploring in Guest Mode
+  useEffect(() => {
+    if (user || !guestMode) return;
+    const demo = getGuestWorkspaceData(guestName);
+    setMembers(demo.members);
+    setContacts(demo.contacts);
+    setAssemblies(demo.assemblies);
+    setTasks(demo.tasks);
+    setPolls(demo.polls);
+    setEvents(demo.events);
+    setInventory(demo.inventory);
+    setEquipment(demo.equipment);
+    setCashEntries(demo.cashEntries);
+    setReimbursements(demo.reimbursements);
+    setGasCatalog(demo.gasCatalog);
+    setGasOrders(demo.gasOrders);
+    setCourses(demo.courses);
+    setWikiPages(demo.wikiPages);
+    setAuditLogs([]);
+    setApsMembers(demo.apsMembers);
+    setApsPayments(demo.apsPayments);
+    setApsCommunications([]);
+    setApsInvoices([]);
+    setApsAccessLogs([]);
+    setApsEventRegistrations([]);
+    setApsPrivateMessages([]);
+    setApsDocuments([]);
+    setApsDeadlines(demo.apsDeadlines);
+    setCloudSnapshots([]);
+  }, [user, guestMode, guestName]);
+
+  // Real-time workspace branding/theme settings listener
+  const uid = user?.uid ?? null;
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    const unsub = onSnapshot(
+      doc(db, 'settings', 'workspace'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as WorkspaceSettings;
+          setSettings({
+            ...DEFAULT_SETTINGS,
+            ...data,
+            circleLabels: data.circleLabels || {},
+            spaceLabels: data.spaceLabels || {},
+            fundLabels: data.fundLabels || {},
+            navLabels: data.navLabels || {},
+            apsConfig: {
+              ...DEFAULT_APS_CONFIG,
+              ...(data.apsConfig || {}),
+            },
+          });
+        } else {
+          setSettings(DEFAULT_SETTINGS);
+        }
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, 'settings/workspace')
+    );
+    return unsub;
+  }, [authReady, uid]);
+
+  // Real-time collective listeners
+  useEffect(() => {
+    if (!authReady || !uid || !memberReady) return;
+
+    const sub = <T,>(colName: string, setter: React.Dispatch<React.SetStateAction<T[]>>, maxDocs = 60) => {
+      const q = query(
+        collection(db, colName),
+        where('workspaceId', '==', WORKSPACE_ID),
+        limit(maxDocs)
+      );
+      return onSnapshot(
+        q,
+        (snap) => {
+          setter(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) } as T)));
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, colName)
+      );
+    };
+
+    const unsubs = [
+      sub<Member>('members', setMembers, 80),
+      sub<ExternalContact>('externalContacts', setContacts, 60),
+      sub<Assembly>('assemblies', setAssemblies, 40),
+      sub<TaskItem>('tasks', setTasks, 80),
+      sub<PollItem>('polls', setPolls, 30),
+      sub<CasaleEvent>('events', setEvents, 80),
+      sub<InventoryItem>('inventoryItems', setInventory, 100),
+      sub<EquipmentItem>('equipment', setEquipment, 80),
+      sub<CashEntry>('cashEntries', setCashEntries, 100),
+      sub<ReimbursementItem>('reimbursements', setReimbursements, 60),
+      sub<GasProduct>('gasCatalog', setGasCatalog, 80),
+      sub<GasOrder>('gasOrders', setGasOrders, 100),
+      sub<CourseItem>('courses', setCourses, 40),
+      sub<WikiPage>('wikiPages', setWikiPages, 60),
+      sub<AuditLogItem>('auditLogs', setAuditLogs, 40),
+    ];
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, uid, memberReady]);
+
+  // PII-isolated APS / RUNTS listeners (admins see all workspace records; members see only their own)
+  useEffect(() => {
+    if (!authReady || !uid || !memberReady) {
+      if (!guestMode) {
+        setApsMembers([]);
+        setApsPayments([]);
+        setApsCommunications([]);
+        setApsInvoices([]);
+        setApsAccessLogs([]);
+        setApsEventRegistrations([]);
+        setApsPrivateMessages([]);
+        setApsDocuments([]);
+        setApsDeadlines([]);
+        setCloudSnapshots([]);
+      }
+      return;
+    }
+
+    const unsubs: (() => void)[] = [];
+
+    const membersQuery = isAdmin
+      ? query(collection(db, 'apsMembers'), where('workspaceId', '==', WORKSPACE_ID), limit(150))
+      : query(
+          collection(db, 'apsMembers'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          where('ownerUid', '==', uid),
+          limit(10)
+        );
+
+    unsubs.push(
+      onSnapshot(
+        membersQuery,
+        (snap) => {
+          setApsMembers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsMember, 'id'>) })));
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'apsMembers')
+      )
+    );
+
+    const paymentsQuery = isAdmin
+      ? query(collection(db, 'apsPayments'), where('workspaceId', '==', WORKSPACE_ID), limit(150))
+      : query(
+          collection(db, 'apsPayments'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          where('memberOwnerUid', '==', uid),
+          limit(30)
+        );
+
+    unsubs.push(
+      onSnapshot(
+        paymentsQuery,
+        (snap) => {
+          setApsPayments(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsPayment, 'id'>) })));
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'apsPayments')
+      )
+    );
+
+    const eventRegsQuery = isAdmin
+      ? query(collection(db, 'apsEventRegistrations'), where('workspaceId', '==', WORKSPACE_ID), limit(150))
+      : query(
+          collection(db, 'apsEventRegistrations'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          where('ownerUid', '==', uid),
+          limit(30)
+        );
+
+    unsubs.push(
+      onSnapshot(
+        eventRegsQuery,
+        (snap) => {
+          setApsEventRegistrations(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsEventRegistration, 'id'>) }))
+          );
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'apsEventRegistrations')
+      )
+    );
+
+    const privateMsgsQuery = isAdmin
+      ? query(collection(db, 'apsPrivateMessages'), where('workspaceId', '==', WORKSPACE_ID), limit(150))
+      : query(
+          collection(db, 'apsPrivateMessages'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          where('threadOwnerUid', '==', uid),
+          limit(60)
+        );
+
+    unsubs.push(
+      onSnapshot(
+        privateMsgsQuery,
+        (snap) => {
+          setApsPrivateMessages(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsPrivateMessage, 'id'>) }))
+          );
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'apsPrivateMessages')
+      )
+    );
+
+    const docsQuery = isAdmin
+      ? query(collection(db, 'apsDocuments'), where('workspaceId', '==', WORKSPACE_ID), limit(120))
+      : query(
+          collection(db, 'apsDocuments'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          where('docType', '==', 'documento_socio'),
+          where('memberOwnerUid', '==', uid),
+          limit(30)
+        );
+
+    unsubs.push(
+      onSnapshot(
+        docsQuery,
+        (snap) => {
+          setApsDocuments(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsDocumentItem, 'id'>) }))
+          );
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'apsDocuments')
+      )
+    );
+
+    if (isAdmin) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'apsCommunications'), where('workspaceId', '==', WORKSPACE_ID), limit(60)),
+          (snap) => {
+            setApsCommunications(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsCommunication, 'id'>) }))
+            );
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'apsCommunications')
+        ),
+        onSnapshot(
+          query(collection(db, 'apsInvoices'), where('workspaceId', '==', WORKSPACE_ID), limit(100)),
+          (snap) => {
+            setApsInvoices(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsInvoice, 'id'>) }))
+            );
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'apsInvoices')
+        ),
+        onSnapshot(
+          query(collection(db, 'apsAccessLogs'), where('workspaceId', '==', WORKSPACE_ID), limit(120)),
+          (snap) => {
+            setApsAccessLogs(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsAccessLog, 'id'>) }))
+            );
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'apsAccessLogs')
+        ),
+        onSnapshot(
+          query(collection(db, 'apsDeadlines'), where('workspaceId', '==', WORKSPACE_ID), limit(80)),
+          (snap) => {
+            setApsDeadlines(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ApsDeadline, 'id'>) }))
+            );
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'apsDeadlines')
+        )
+      );
+    } else {
+      setApsCommunications([]);
+      setApsInvoices([]);
+      setApsAccessLogs([]);
+      setApsDeadlines([]);
+    }
+
+    const snapshotsQuery = isAdmin
+      ? query(collection(db, 'cloudSnapshots'), where('workspaceId', '==', WORKSPACE_ID), limit(30))
+      : query(
+          collection(db, 'cloudSnapshots'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          where('ownerUid', '==', uid),
+          limit(20)
+        );
+
+    unsubs.push(
+      onSnapshot(
+        snapshotsQuery,
+        (snap) => {
+          setCloudSnapshots(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CloudSnapshot, 'id'>) }))
+          );
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'cloudSnapshots')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, uid, memberReady, isAdmin, guestMode]);
+
+  const handleLogin = async () => {
+    setAuthError('');
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Accesso non riuscito.');
+    }
+  };
+
+  const handleEnterAsGuest = () => {
+    const clean = guestNameInput.trim().slice(0, 60) || 'Ospite Casale';
+    setGuestName(clean);
+    saveGuestName(clean);
+    setGuestMode(true);
+    saveGuestModeFlag(true);
+    notify(`Benvenutə ${clean}! Sei in Modalità Ospite.`);
+  };
+
+  const handleExitSession = async () => {
+    if (user) {
+      await signOutUser();
+    }
+    setGuestMode(false);
+    saveGuestModeFlag(false);
+    setMobileMenuOpen(false);
+  };
+
+  const buildSnapshotPayload = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      workspaceId: WORKSPACE_ID,
+      appName: settings.appName,
+      counts: {
+        assemblies: assemblies.length,
+        tasks: tasks.length,
+        events: events.length,
+        inventory: inventory.length,
+        equipment: equipment.length,
+        cashEntries: cashEntries.length,
+        courses: courses.length,
+        wikiPages: wikiPages.length,
+      },
+      assemblies,
+      tasks,
+      polls,
+      events,
+      inventory,
+      equipment,
+      cashEntries,
+      reimbursements,
+      gasCatalog,
+      gasOrders,
+      courses,
+      wikiPages,
+    };
+    const itemCount =
+      assemblies.length +
+      tasks.length +
+      polls.length +
+      events.length +
+      inventory.length +
+      equipment.length +
+      cashEntries.length +
+      courses.length +
+      wikiPages.length;
+    const summary = `${assemblies.length} assemblee · ${events.length} eventi · ${tasks.length} compiti · ${inventory.length} magazzino`;
+    return {
+      json: JSON.stringify(payload, null, 2),
+      summary,
+      itemCount,
+    };
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-6">
+        <div className="text-sm text-ink-muted">Avvio gestionale {settings.appName}...</div>
+      </div>
+    );
+  }
+
+  // Dedicated 24/7 APS Online Enrollment Portal (via ?iscrizione=1 link or QR code)
+  if (enrollmentMode) {
+    const existingSelfMember = user
+      ? apsMembers.find((m) => m.ownerUid === user.uid) || null
+      : null;
+    return (
+      <>
+        <PublicEnrollmentView
+          user={user}
+          isAdmin={isAdmin}
+          settings={settings}
+          existingMember={existingSelfMember}
+          onSignIn={handleLogin}
+          onClose={closeEnrollmentMode}
+          onNotify={notify}
+        />
+        <OfflineIndicator />
+        {toast && (
+          <div className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-lg bg-[#14191F] text-white text-xs font-medium shadow-lg">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // Dedicated Online Event Registration Portal (via ?evento=<eventId> link or QR code)
+  if (eventRegId) {
+    const targetEvent = events.find((e) => e.id === eventRegId) || null;
+    const mySelfMember = user ? apsMembers.find((m) => m.ownerUid === user.uid) || null : null;
+    const existingReg = user
+      ? apsEventRegistrations.find((r) => r.eventId === eventRegId && r.ownerUid === user.uid) || null
+      : null;
+    return (
+      <>
+        <PublicEventRegView
+          user={user}
+          event={targetEvent}
+          settings={settings}
+          myMember={mySelfMember}
+          existingRegistration={existingReg}
+          onSignIn={handleLogin}
+          onClose={closeEventRegMode}
+          onNotify={notify}
+        />
+        <OfflineIndicator />
+        {toast && (
+          <div className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-lg bg-[#14191F] text-white text-xs font-medium shadow-lg">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // Pictogram-only Mobile-First Sign-In + Guest Entry Screen (Zero Photos)
+  if (!user && !guestMode) {
+    return (
+      <div className="min-h-screen bg-surface grid grid-cols-1 lg:grid-cols-12">
+        {/* Access & Guest Card FIRST on smartphone so CTAs are immediately visible above the fold */}
+        <div className="order-1 lg:order-2 lg:col-span-5 flex items-center justify-center p-5 sm:p-10 bg-surface">
+          <div className="w-full max-w-sm space-y-5">
+            <div className="flex items-center gap-3 lg:hidden pb-2 border-b border-line">
+              <div className="w-9 h-9 rounded-xl bg-brand text-brand-ink flex items-center justify-center shrink-0">
+                <Landmark className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-display text-lg font-bold text-ink truncate">
+                  {settings.appName}
+                </div>
+                <div className="text-[11px] text-ink-muted truncate">
+                  App Smartphone · Salvataggio Online
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="hidden lg:flex w-10 h-10 rounded-xl bg-accent/12 text-accent items-center justify-center mb-3">
+                <Shield className="w-5 h-5" />
+              </div>
+              <h2 className="text-xl sm:text-2xl font-semibold text-ink">
+                Accedi o entra come Ospite
+              </h2>
+              <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                Accedi con Google per attivare il <strong>Salvataggio Online nel Cloud</strong> su tutti i dispositivi, oppure esplora subito l’app come ospite.
+              </p>
+            </div>
+
+            {authError && (
+              <div className="p-3 text-xs text-danger bg-danger/10 border border-danger/30 rounded-lg">
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogin}
+              className="w-full py-3.5 px-4 text-sm font-semibold text-brand-ink bg-brand hover:opacity-90 rounded-xl transition-opacity flex items-center justify-center gap-2 shadow-sm"
+            >
+              <Cloud className="w-4 h-4" />
+              Accedi con Google (Salvataggio Online)
+            </button>
+
+            {/* Instant Guest Entry Box */}
+            <div className="p-3.5 rounded-xl bg-canvas border border-line space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                  <UserRound className="w-3.5 h-3.5 text-accent" />
+                  Accesso rapido senza account
+                </span>
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-accent/12 text-accent">
+                  Demo pronta
+                </span>
+              </div>
+              <input
+                type="text"
+                value={guestNameInput}
+                onChange={(e) => setGuestNameInput(e.target.value)}
+                placeholder="Il tuo nome (opzionale)"
+                maxLength={60}
+                className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-lg text-ink"
+              />
+              <button
+                type="button"
+                onClick={handleEnterAsGuest}
+                className="w-full py-2.5 px-4 text-xs sm:text-sm font-semibold text-ink bg-surface border border-line hover:border-accent rounded-xl transition-colors flex items-center justify-center gap-2"
+              >
+                <UserRound className="w-4 h-4 text-accent" />
+                Entra come Ospite
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setEnrollmentMode(true)}
+              className="w-full py-2.5 px-4 text-xs font-semibold text-accent border border-line hover:border-accent bg-canvas rounded-xl transition-colors flex items-center justify-center gap-2"
+            >
+              <QrCode className="w-4 h-4" />
+              Iscrizione Online Soci APS h24
+            </button>
+
+            <div className="pt-3 border-t border-line text-[11px] text-ink-muted space-y-1">
+              <div>Sincronizzazione Cloud Firebase in tempo reale + backup snapshot online.</div>
+              <div>Ottimizzato al 100% per smartphone, installabile come app PWA.</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Hero Pictogram Column SECOND on mobile, LEFT on desktop */}
+        <div className="order-2 lg:order-1 lg:col-span-7 bg-hero text-white p-6 sm:p-12 flex flex-col justify-between">
+          <div className="hidden lg:flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white text-hero flex items-center justify-center">
+              <Landmark className="w-5 h-5" />
+            </div>
+            <span className="font-display text-xl font-bold tracking-tight">
+              {settings.appName}
+            </span>
+          </div>
+
+          <div className="my-6 lg:my-12 space-y-6 max-w-xl">
+            <div className="space-y-2.5">
+              <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-balance">
+                La spina dorsale operativa del Casale autogestito
+              </h1>
+              <p className="text-xs sm:text-base text-white/85 leading-relaxed">
+                Assemblee con verbali attivi, calendario visivo e prenotazione sale, turni volontari, APS & RUNTS, magazzino QR, cassa trasparente e GAS sempre a portata di telefono.
+              </p>
+            </div>
+
+            {/* Clean Pictogram Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+              {[
+                { icon: Users, label: 'Assemblee' },
+                { icon: Calendar, label: 'Calendario & Turni' },
+                { icon: UtensilsCrossed, label: 'Magazzino QR' },
+                { icon: Wallet, label: 'Cassa & APS' },
+              ].map(({ icon: Icon, label }) => (
+                <div
+                  key={label}
+                  className="p-3 rounded-xl bg-white/10 border border-white/15 flex flex-col gap-1.5"
+                >
+                  <Icon className="w-5 h-5 text-white" />
+                  <span className="text-xs font-medium text-white/95">{label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs text-white/75 pt-2">
+            <span className="inline-flex items-center gap-1.5">
+              <Bike className="w-3.5 h-3.5" /> Ciclofficina
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Sprout className="w-3.5 h-3.5" /> Orto & Mercato
+            </span>
+            <span>·</span>
+            <span>Salvataggio Cloud</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isGuest = !user && guestMode;
+  const activeUserUid = user?.uid ?? GUEST_UID;
+  const userName = user
+    ? user.displayName || user.email?.split('@')[0] || 'Volontario'
+    : guestName;
+  const userEmail = user?.email || 'Modalità Ospite';
+  const effectiveReady = isGuest || memberReady;
+
+  const navItems = (
+    isAdmin
+      ? [...BASE_NAV_ITEMS, { id: 'admin' as NavSection, label: DEFAULT_NAV_LABELS.admin, icon: Shield }]
+      : BASE_NAV_ITEMS
+  ).map((item) => ({
+    ...item,
+    label: getNavLabel(item.id),
+  }));
+
+  if (kioskMode) {
+    return (
+      <>
+        <KioskModeView
+          userUid={activeUserUid}
+          userName={userName}
+          appName={settings.appName}
+          inventory={inventory}
+          equipment={equipment}
+          onExit={() => setKioskMode(false)}
+          onNotify={notify}
+        />
+        <OfflineIndicator />
+        {toast && (
+          <div className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-lg bg-white text-[#14191F] text-xs font-medium shadow-lg">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const currentNavLabel = navItems.find((n) => n.id === section)?.label ?? 'Quadro Operativo';
+
+  return (
+    <div className="min-h-screen bg-canvas text-ink flex">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-line bg-sidebar sticky top-0 h-screen">
+        <div className="px-5 py-4 border-b border-line flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-brand text-brand-ink flex items-center justify-center shrink-0">
+            <Landmark className="w-4 h-4" />
+          </div>
+          <button
+            type="button"
+            onClick={() => setSection('overview')}
+            className="font-display text-base font-bold tracking-tight text-ink truncate"
+          >
+            {settings.appName}
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-brand/10 text-brand'
+                    : 'text-ink-muted hover:bg-canvas hover:text-ink'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-brand' : 'text-accent'}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setAdminInitialTab('labels');
+                setSection('admin');
+              }}
+              className="w-full flex items-center gap-2 px-3 py-1.5 mt-1 text-[11px] font-medium text-accent hover:bg-accent/8 rounded-md transition-colors whitespace-nowrap"
+            >
+              <Pencil className="w-3 h-3 shrink-0" />
+              Modifica voci del menu
+            </button>
+          )}
+
+          {/* Horizontal GdL / Cerchi Filter */}
+          <div className="pt-5 mt-4 border-t border-line px-2 space-y-2">
+            <div className="text-xs font-semibold text-ink-muted px-1">
+              Gruppi di Lavoro (GdL)
+            </div>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveCircle('all')}
+                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-md transition-colors ${
+                  activeCircle === 'all'
+                    ? 'bg-accent text-white font-medium'
+                    : 'text-ink-muted hover:bg-canvas'
+                }`}
+              >
+                Tutti i gruppi
+              </button>
+              {CIRCLES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setActiveCircle(c.id)}
+                  className={`w-full text-left px-2.5 py-1.5 text-xs rounded-md transition-colors truncate ${
+                    activeCircle === c.id
+                      ? 'bg-accent text-white font-medium'
+                      : 'text-ink-muted hover:bg-canvas'
+                  }`}
+                >
+                  {getCircleShort(c.id)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </nav>
+
+        <div className="p-3 border-t border-line space-y-2">
+          <button
+            type="button"
+            onClick={() => setCloudModalOpen(true)}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-accent bg-accent/10 border border-accent/25 hover:bg-accent/15 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Cloud className="w-3.5 h-3.5 shrink-0" />
+            {isGuest ? 'Salva Online (Cloud)' : `Cloud Online (${cloudSnapshots.length})`}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setKioskMode(true)}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-brand-ink bg-brand hover:opacity-90 rounded-lg transition-opacity whitespace-nowrap"
+          >
+            <Tablet className="w-3.5 h-3.5 shrink-0" />
+            Modalità Chiosco / Serata
+          </button>
+
+          <PWAInstallButton />
+
+          <div className="pt-2 border-t border-line/70 flex items-center justify-between gap-2 px-1">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-ink truncate">{userName}</div>
+              <div className="text-[11px] text-ink-muted truncate">
+                {isAdmin ? 'Admin · ' : isGuest ? 'Ospite · ' : ''}
+                {userEmail}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleExitSession}
+              title="Esci"
+              aria-label="Esci"
+              className="p-1.5 text-ink-muted hover:text-brand rounded-md shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Full Slide-Over Drawer (All Sections + GdL Filter + Cloud Save) */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#14191F]/45 backdrop-blur-[1px] lg:hidden flex"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            className="w-[82vw] max-w-xs bg-sidebar h-full p-4 flex flex-col justify-between overflow-y-auto pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-line">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-brand text-brand-ink flex items-center justify-center shrink-0">
+                    <Landmark className="w-4 h-4" />
+                  </div>
+                  <span className="font-display text-base font-bold text-ink truncate">
+                    {settings.appName}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Chiudi menu"
+                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <nav className="space-y-1">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setSection(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-xl ${
+                        section === item.id
+                          ? 'bg-brand/10 text-brand'
+                          : 'text-ink-muted hover:bg-canvas'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              {/* Mobile GdL / Cerchi Filter */}
+              <div className="pt-3 border-t border-line space-y-2">
+                <div className="text-xs font-semibold text-ink-muted px-1">
+                  Filtra Gruppo di Lavoro (GdL)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCircle('all');
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`px-2.5 py-1.5 text-xs rounded-lg ${
+                      activeCircle === 'all'
+                        ? 'bg-accent text-white font-medium'
+                        : 'bg-canvas text-ink-muted border border-line'
+                    }`}
+                  >
+                    Tutti
+                  </button>
+                  {CIRCLES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveCircle(c.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1.5 text-xs rounded-lg ${
+                        activeCircle === c.id
+                          ? 'bg-accent text-white font-medium'
+                          : 'bg-canvas text-ink-muted border border-line'
+                      }`}
+                    >
+                      {getCircleShort(c.id)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-4 mt-4 border-t border-line">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setCloudModalOpen(true);
+                }}
+                className="w-full py-2.5 px-3 text-xs font-semibold text-accent bg-accent/10 border border-accent/25 rounded-xl flex items-center justify-center gap-2"
+              >
+                <Cloud className="w-4 h-4" />
+                {isGuest ? 'Accedi e Salva Online' : 'Salvataggio Online Cloud'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setKioskMode(true);
+                }}
+                className="w-full py-2.5 px-3 text-xs font-medium text-brand-ink bg-brand rounded-xl"
+              >
+                Modalità Chiosco / Serata
+              </button>
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={handleExitSession}
+                className="w-full py-2 text-xs font-medium text-brand"
+              >
+                {isGuest ? `Esci da Ospite (${userName})` : `Esci (${userName})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 bg-sidebar/95 backdrop-blur-md border-b border-line px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 pt-safe">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Apri menu"
+              className="lg:hidden p-2 -ml-1 text-ink-muted hover:text-ink rounded-lg"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="text-xs sm:text-sm text-ink-muted truncate">
+              <span className="font-semibold text-brand">{settings.appName}</span>
+              <span className="mx-1.5 hidden sm:inline">/</span>
+              <span className="text-ink hidden sm:inline">{currentNavLabel}</span>
+              <span className="text-ink font-medium sm:hidden ml-1.5">· {currentNavLabel}</span>
+              {activeCircle !== 'all' && (
+                <>
+                  <span className="mx-1.5">/</span>
+                  <span className="text-accent font-medium">{getCircleShort(activeCircle)}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCloudModalOpen(true)}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+                isGuest
+                  ? 'bg-brand text-brand-ink border-brand'
+                  : 'bg-accent/10 text-accent border-accent/25 hover:bg-accent/15'
+              }`}
+            >
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xs:inline sm:inline">
+                {isGuest ? 'Salva Online' : 'Cloud'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Cerca ovunque"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs text-ink-muted bg-canvas border border-line rounded-lg hover:border-accent transition-colors whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5 text-accent" />
+              <span className="hidden sm:inline">Cerca ovunque</span>
+              <kbd className="hidden md:inline font-mono text-[11px] text-ink-muted/80 ml-1">
+                Ctrl+K
+              </kbd>
+            </button>
+          </div>
+        </header>
+
+        {/* Slim Guest Mode Banner */}
+        {isGuest && (
+          <div className="bg-accent/10 border-b border-accent/20 px-3 sm:px-6 py-2 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0 text-ink">
+              <UserRound className="w-3.5 h-3.5 text-accent shrink-0" />
+              <span className="truncate">
+                <strong>Ospite ({userName})</strong> · Dati demo sul telefono
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCloudModalOpen(true)}
+              className="px-2.5 py-1 rounded-md bg-brand text-brand-ink text-[11px] font-semibold shrink-0"
+            >
+              Salva Online
+            </button>
+          </div>
+        )}
+
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+          {!effectiveReady ? (
+            <div className="bg-surface border border-line rounded-xl p-8 text-sm text-ink-muted">
+              Sincronizzazione profilo collettivo in corso...
+            </div>
+          ) : (
+            <>
+              {section === 'overview' && (
+                <OverviewView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  settings={settings}
+                  events={events}
+                  inventory={inventory}
+                  tasks={tasks}
+                  cashEntries={cashEntries}
+                  assemblies={assemblies}
+                  wikiPages={wikiPages}
+                  onNavigate={setSection}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'governance' && (
+                <GovernanceView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  userEmail={userEmail}
+                  isAdmin={isAdmin}
+                  activeCircle={activeCircle}
+                  assemblies={assemblies}
+                  tasks={tasks}
+                  polls={polls}
+                  members={members}
+                  contacts={contacts}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'spaces' && (
+                <SpacesView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  isAdmin={isAdmin}
+                  activeCircle={activeCircle}
+                  events={events}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'aps' && (
+                <ApsSuiteView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  userEmail={userEmail}
+                  isAdmin={isAdmin}
+                  settings={settings}
+                  apsMembers={apsMembers}
+                  apsPayments={apsPayments}
+                  apsCommunications={apsCommunications}
+                  apsInvoices={apsInvoices}
+                  apsAccessLogs={apsAccessLogs}
+                  apsEventRegistrations={apsEventRegistrations}
+                  apsPrivateMessages={apsPrivateMessages}
+                  apsDocuments={apsDocuments}
+                  apsDeadlines={apsDeadlines}
+                  events={events}
+                  cashEntries={cashEntries}
+                  courses={courses}
+                  onOpenPublicEnrollment={() => setEnrollmentMode(true)}
+                  onOpenEventRegPortal={(evId) => setEventRegId(evId)}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'inventory' && (
+                <InventoryView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  inventory={inventory}
+                  equipment={equipment}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'economy' && (
+                <EconomyView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  cashEntries={cashEntries}
+                  reimbursements={reimbursements}
+                  gasCatalog={gasCatalog}
+                  gasOrders={gasOrders}
+                  courses={courses}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'wiki' && (
+                <WikiView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  activeCircle={activeCircle}
+                  wikiPages={wikiPages}
+                  events={events}
+                  inventory={inventory}
+                  assemblies={assemblies}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'sovereignty' && (
+                <SovereigntyView
+                  auditLogs={auditLogs}
+                  members={members}
+                  assemblies={assemblies}
+                  tasks={tasks}
+                  events={events}
+                  inventory={inventory}
+                  equipment={equipment}
+                  cashEntries={cashEntries}
+                  reimbursements={reimbursements}
+                  gasCatalog={gasCatalog}
+                  gasOrders={gasOrders}
+                  courses={courses}
+                  wikiPages={wikiPages}
+                  onNotify={notify}
+                />
+              )}
+
+              {section === 'admin' && isAdmin && (
+                <AdminView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  userEmail={userEmail}
+                  initialTab={adminInitialTab}
+                  settings={settings}
+                  members={members}
+                  assemblies={assemblies}
+                  polls={polls}
+                  tasks={tasks}
+                  events={events}
+                  inventory={inventory}
+                  equipment={equipment}
+                  cashEntries={cashEntries}
+                  reimbursements={reimbursements}
+                  gasCatalog={gasCatalog}
+                  gasOrders={gasOrders}
+                  courses={courses}
+                  wikiPages={wikiPages}
+                  onPreviewSettings={(next) => {
+                    setSettings(next);
+                  }}
+                  onNotify={notify}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* Smartphone Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Navigazione mobile"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-sidebar/95 backdrop-blur-md border-t border-line pb-safe"
+      >
+        <div className="grid grid-cols-5 h-14 max-w-lg mx-auto">
+          {[
+            { id: 'overview' as NavSection, label: 'Home', icon: LayoutDashboard },
+            { id: 'governance' as NavSection, label: 'Assemblee', icon: Users },
+            { id: 'spaces' as NavSection, label: 'Calendario', icon: Calendar },
+            { id: 'aps' as NavSection, label: 'APS', icon: BadgeCheck },
+          ].map(({ id, label, icon: Icon }) => {
+            const active = section === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSection(id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                  active ? 'text-brand' : 'text-ink-muted'
+                }`}
+              >
+                <Icon className={`w-5 h-5 ${active ? 'text-brand' : 'text-ink-muted'}`} />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-ink-muted"
+          >
+            <Menu className="w-5 h-5 text-ink-muted" />
+            <span>Altro</span>
+          </button>
+        </div>
+      </nav>
+
+      <UniversalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onNavigate={setSection}
+        assemblies={assemblies}
+        tasks={tasks}
+        events={events}
+        inventory={inventory}
+        equipment={equipment}
+        wikiPages={wikiPages}
+        cashEntries={cashEntries}
+      />
+
+      <CloudSaveModal
+        open={cloudModalOpen}
+        isGuest={isGuest}
+        userUid={activeUserUid}
+        userName={userName}
+        guestName={guestName}
+        appName={settings.appName}
+        cloudSnapshots={cloudSnapshots}
+        buildSnapshotPayload={buildSnapshotPayload}
+        onUpdateGuestName={(next) => {
+          const clean = next.trim().slice(0, 60) || 'Ospite Casale';
+          setGuestName(clean);
+          saveGuestName(clean);
+        }}
+        onUpgradeToGoogleCloud={async () => {
+          await handleLogin();
+          setCloudModalOpen(false);
+          notify('Accesso Google completato: Salvataggio Online nel Cloud attivo.');
+        }}
+        onClose={() => setCloudModalOpen(false)}
+        onNotify={notify}
+      />
+
+      <OfflineIndicator />
+
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 px-4 py-2.5 rounded-xl bg-[#14191F] text-white text-xs font-medium shadow-lg text-center sm:text-left">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

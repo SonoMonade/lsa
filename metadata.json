@@ -1,0 +1,8 @@
+{
+  "name": "LSA 100celle — Gestionale Operativo",
+  "description": "Spina dorsale operativa autogestita per LSA 100celle: governance, assemblee con verbali attivi, spazi del Casale e turni volontari, magazzino QR, cassa trasparente, GAS, wiki e modalità chiosco.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

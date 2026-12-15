@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+:root {
+  --brand-primary: #7B1E2B;
+  --brand-primary-text: #FFFFFF;
+  --brand-secondary: #2F7F8E;
+  --brand-hero-bg: #7B1E2B;
+  --brand-bg: #F9FAFB;
+  --brand-surface: #FFFFFF;
+  --brand-sidebar: #FFFFFF;
+  --brand-text: #14191F;
+  --brand-text-muted: #525C68;
+  --brand-border: #E2E6EA;
+  --brand-danger: #B91C1C;
+  --brand-warning: #B45309;
+}
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-brand: var(--brand-primary);
+  --color-brand-ink: var(--brand-primary-text);
+  --color-accent: var(--brand-secondary);
+  --color-hero: var(--brand-hero-bg);
+  --color-canvas: var(--brand-bg);
+  --color-surface: var(--brand-surface);
+  --color-sidebar: var(--brand-sidebar);
+  --color-ink: var(--brand-text);
+  --color-ink-muted: var(--brand-text-muted);
+  --color-line: var(--brand-border);
+  --color-danger: var(--brand-danger);
+  --color-warn: var(--brand-warning);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--brand-text);
+    background-color: var(--brand-bg);
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+  }
+
+  button, a, [role="button"] {
+    touch-action: manipulation;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Prevent iOS Safari auto-zoom when focusing form inputs on smartphones */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

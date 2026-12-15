@@ -1,0 +1,683 @@
+{
+  "entities": {
+    "Member": {
+      "title": "Member",
+      "description": "Public non-PII collective directory profile for LSA 100celle activists and volunteers.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "circle": {
+          "type": "string",
+          "enum": ["taverna", "ciclofficina", "mercato_gas", "orto", "corsi", "comunicazione", "manutenzione", "assemblea"]
+        },
+        "roleLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "skills": { "type": "array", "description": "Up to 8 short skill tags" },
+        "isActive": { "type": "boolean" },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "circle", "roleLabel", "skills", "isActive", "workspaceId", "createdAt", "updatedAt"]
+    },
+    "MemberPrivate": {
+      "title": "MemberPrivate",
+      "description": "Isolated PII and membership card details strictly readable by owner or admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "cardNumber": { "type": "string", "maxLength": 40 },
+        "cardExpiry": { "type": "string", "maxLength": 20 },
+        "emergencyNote": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "phone", "cardNumber", "cardExpiry", "emergencyNote", "updatedAt"]
+    },
+    "ExternalContact": {
+      "title": "ExternalContact",
+      "description": "Shared operational directory of suppliers, technicians, and artists.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["fornitore", "tecnico", "artista", "insegnante"] },
+        "contactInfo": { "type": "string", "maxLength": 140 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "contactInfo", "notes", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Assembly": {
+      "title": "Assembly",
+      "description": "Collaborative agenda (OdG) and Notion-style active minutes.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "date": { "type": "string", "maxLength": 20 },
+        "circle": {
+          "type": "string",
+          "enum": ["taverna", "ciclofficina", "mercato_gas", "orto", "corsi", "comunicazione", "manutenzione", "assemblea"]
+        },
+        "status": { "type": "string", "enum": ["bozza", "in_corso", "approvato"] },
+        "odgItems": { "type": "array", "description": "Up to 30 agenda items with duration minutes" },
+        "blocks": { "type": "array", "description": "Up to 60 active minutes blocks" },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "date", "circle", "status", "odgItems", "blocks", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Operational task card spawned from active minutes, maintenance reports, or manual creation.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "circle": {
+          "type": "string",
+          "enum": ["taverna", "ciclofficina", "mercato_gas", "orto", "corsi", "comunicazione", "manutenzione", "assemblea"]
+        },
+        "assigneeName": { "type": "string", "maxLength": 80 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["da_fare", "in_corso", "fatto"] },
+        "sourceAssemblyId": { "type": "string", "maxLength": 128 },
+        "sourceEquipmentId": { "type": "string", "maxLength": 128 },
+        "comments": { "type": "array", "description": "Up to 30 contextual comments" },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "circle", "assigneeName", "dueDate", "status", "sourceAssemblyId", "sourceEquipmentId", "comments", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Poll": {
+      "title": "Poll",
+      "description": "Asynchronous decision or date poll.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 400 },
+        "circle": {
+          "type": "string",
+          "enum": ["taverna", "ciclofficina", "mercato_gas", "orto", "corsi", "comunicazione", "manutenzione", "assemblea"]
+        },
+        "pollType": { "type": "string", "enum": ["data", "proposta"] },
+        "optionLabels": { "type": "array", "description": "2 to 10 poll options" },
+        "status": { "type": "string", "enum": ["aperto", "chiuso"] },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "circle", "pollType", "optionLabels", "status", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Single voter choices for an async poll.",
+      "type": "object",
+      "properties": {
+        "voterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterName": { "type": "string", "maxLength": 80 },
+        "selectedIndices": { "type": "array", "description": "Selected option indices" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["voterUid", "voterName", "selectedIndices", "updatedAt"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Casale room booking, approval state, promo workflow, and volunteer shift board.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "spaceId": {
+          "type": "string",
+          "enum": ["taverna", "sala_corsi", "cortile_mercato", "ciclofficina", "orto", "sala_riunioni"]
+        },
+        "circle": {
+          "type": "string",
+          "enum": ["taverna", "ciclofficina", "mercato_gas", "orto", "corsi", "comunicazione", "manutenzione", "assemblea"]
+        },
+        "date": { "type": "string", "maxLength": 20 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "recurrence": { "type": "string", "enum": ["nessuna", "settimanale", "mensile"] },
+        "status": { "type": "string", "enum": ["proposta", "confermato_interno", "pubblico"] },
+        "promoTextReady": { "type": "boolean" },
+        "promoGraphicReady": { "type": "boolean" },
+        "promoPublished": { "type": "boolean" },
+        "shifts": { "type": "array", "description": "Up to 16 volunteer shift slots" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "spaceId", "circle", "date", "startTime", "endTime", "recurrence", "status", "promoTextReady", "promoGraphicReady", "promoPublished", "shifts", "notes", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Consumable bar/biosteria/kitchen stock with unit conversion, FIFO expiry, and returnable empties.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["birra_vino", "bevande", "cucina_fresco", "dispensa", "pulizia"] },
+        "location": { "type": "string", "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "dischargeUnit": { "type": "string", "maxLength": 30 },
+        "purchaseUnit": { "type": "string", "maxLength": 30 },
+        "unitsPerPack": { "type": "number" },
+        "minThreshold": { "type": "number" },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "emptyReturnables": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 100 },
+        "qrCode": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "location", "quantity", "dischargeUnit", "purchaseUnit", "unitsPerPack", "minThreshold", "expiryDate", "emptyReturnables", "supplier", "qrCode", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "EquipmentItem": {
+      "title": "EquipmentItem",
+      "description": "Durable assets and lending register for Ciclofficina, Audio/Video, Orto, Gazebo, Keys.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["audio_video", "ciclofficina", "orto", "arredi_gazebo", "chiavi"] },
+        "status": { "type": "string", "enum": ["disponibile", "in_prestito", "manutenzione", "smarrito"] },
+        "borrowerName": { "type": "string", "maxLength": 80 },
+        "expectedReturnDate": { "type": "string", "maxLength": 20 },
+        "faultNote": { "type": "string", "maxLength": 300 },
+        "location": { "type": "string", "maxLength": 80 },
+        "qrCode": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "status", "borrowerName", "expectedReturnDate", "faultNote", "location", "qrCode", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CashEntry": {
+      "title": "CashEntry",
+      "description": "Transparent cash ledger entry segmented by project fund.",
+      "type": "object",
+      "properties": {
+        "fund": { "type": "string", "enum": ["taverna", "eventi", "fondo_casale", "cassa_mutualismo"] },
+        "entryType": { "type": "string", "enum": ["entrata", "uscita", "chiusura_serata"] },
+        "amount": { "type": "number" },
+        "electronicAmount": { "type": "number" },
+        "floatAmount": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 20 },
+        "reimbursedFromId": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fund", "entryType", "amount", "electronicAmount", "floatAmount", "description", "date", "reimbursedFromId", "createdByName", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Reimbursement": {
+      "title": "Reimbursement",
+      "description": "Volunteer expense reimbursement request with optional compressed receipt preview.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "fund": { "type": "string", "enum": ["taverna", "eventi", "fondo_casale", "cassa_mutualismo"] },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "requesterName": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 20 },
+        "receiptNote": { "type": "string", "maxLength": 240 },
+        "receiptPreviewUrl": { "type": "string", "maxLength": 45000 },
+        "status": { "type": "string", "enum": ["da_rimborsare", "rimborsata"] },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "amount", "fund", "requesterUid", "requesterName", "date", "receiptNote", "receiptPreviewUrl", "status", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "GasProduct": {
+      "title": "GasProduct",
+      "description": "Local producer product available in the GAS solidarity purchasing window.",
+      "type": "object",
+      "properties": {
+        "producer": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "price": { "type": "number" },
+        "available": { "type": "boolean" },
+        "deliveryDate": { "type": "string", "maxLength": 20 },
+        "windowOpen": { "type": "boolean" },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["producer", "productName", "unit", "price", "available", "deliveryDate", "windowOpen", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "GasOrder": {
+      "title": "GasOrder",
+      "description": "Individual member GAS order aggregated per producer and sorted for pickup.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 128 },
+        "producer": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "unit": { "type": "string", "maxLength": 30 },
+        "unitPrice": { "type": "number" },
+        "quantity": { "type": "number" },
+        "totalPrice": { "type": "number" },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 80 },
+        "deliveryDate": { "type": "string", "maxLength": 20 },
+        "pickedUp": { "type": "boolean" },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "producer", "productName", "unit", "unitPrice", "quantity", "totalPrice", "buyerUid", "buyerName", "deliveryDate", "pickedUp", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Community courses and voluntary subscription monitoring.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "schedule": { "type": "string", "maxLength": 80 },
+        "spaceId": {
+          "type": "string",
+          "enum": ["taverna", "sala_corsi", "cortile_mercato", "ciclofficina", "orto", "sala_riunioni"]
+        },
+        "suggestedFee": { "type": "number" },
+        "participantsCount": { "type": "number" },
+        "collectedTotal": { "type": "number" },
+        "status": { "type": "string", "enum": ["attivo", "pausa", "concluso"] },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "teacherName", "schedule", "spaceId", "suggestedFee", "participantsCount", "collectedTotal", "status", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WikiPage": {
+      "title": "WikiPage",
+      "description": "Casale onboarding manual page or versioned sovereign archive document.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["manuale_casale", "archivio_file", "verbali_storici"] },
+        "circle": {
+          "type": "string",
+          "enum": ["taverna", "ciclofficina", "mercato_gas", "orto", "corsi", "comunicazione", "manutenzione", "assemblea"]
+        },
+        "content": { "type": "string", "maxLength": 12000 },
+        "version": { "type": "number" },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "fileType": { "type": "string", "maxLength": 40 },
+        "fileUrl": { "type": "string", "maxLength": 500 },
+        "updatedByName": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "circle", "content", "version", "fileName", "fileType", "fileUrl", "updatedByName", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Gentle traceability log for inventory and cash operations with 1-click undo metadata.",
+      "type": "object",
+      "properties": {
+        "entityType": { "type": "string", "enum": ["inventory", "cash", "equipment", "event", "task"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "entityName": { "type": "string", "maxLength": 140 },
+        "action": { "type": "string", "maxLength": 80 },
+        "deltaSummary": { "type": "string", "maxLength": 200 },
+        "prevNumericValue": { "type": "number" },
+        "hasUndo": { "type": "boolean" },
+        "undone": { "type": "boolean" },
+        "actorName": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityType", "entityId", "entityName", "action", "deltaSummary", "prevNumericValue", "hasUndo", "undone", "actorName", "workspaceId", "createdBy", "createdAt"]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Admin-managed branding, granular live theme colors, and customizable labels for circles, spaces, and funds.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "appSubtitle": { "type": "string", "maxLength": 140 },
+        "primaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "primaryTextColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "secondaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "heroBgColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "backgroundColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "surfaceColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "sidebarColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "textPrimaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "textMutedColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "borderColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "dangerColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "warningColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "circleLabels": { "type": "object" },
+        "spaceLabels": { "type": "object" },
+        "fundLabels": { "type": "object" },
+        "navLabels": { "type": "object" },
+        "apsConfig": { "type": "object" },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "appName",
+        "appSubtitle",
+        "primaryColor",
+        "primaryTextColor",
+        "secondaryColor",
+        "heroBgColor",
+        "backgroundColor",
+        "surfaceColor",
+        "sidebarColor",
+        "textPrimaryColor",
+        "textMutedColor",
+        "borderColor",
+        "dangerColor",
+        "warningColor",
+        "circleLabels",
+        "spaceLabels",
+        "fundLabels",
+        "workspaceId",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized backend administrators.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "addedBy", "createdAt"]
+    },
+    "ApsMember": {
+      "title": "ApsMember",
+      "description": "RUNTS-compliant digital Libro Soci entry with isolated PII readable only by the member owner or admins.",
+      "type": "object",
+      "properties": {
+        "memberNumber": { "type": "number" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "fiscalCode": { "type": "string", "maxLength": 20 },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "birthPlace": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "category": { "type": "string", "enum": ["ordinario", "fondatore", "volontario", "sostenitore"] },
+        "status": { "type": "string", "enum": ["in_attesa", "attivo", "scaduto", "receduto", "decaduto"] },
+        "applicationDate": { "type": "string", "maxLength": 20 },
+        "admissionDate": { "type": "string", "maxLength": 20 },
+        "cardExpiry": { "type": "string", "maxLength": 20 },
+        "annualFee": { "type": "number" },
+        "privacyAccepted": { "type": "boolean" },
+        "renewals": { "type": "array", "description": "Up to 30 annual renewal records" },
+        "lastReminderSentAt": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberNumber", "fullName", "fiscalCode", "birthDate", "birthPlace", "address", "email", "phone", "category", "status", "applicationDate", "admissionDate", "cardExpiry", "annualFee", "privacyAccepted", "renewals", "lastReminderSentAt", "notes", "ownerUid", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ApsPayment": {
+      "title": "ApsPayment",
+      "description": "Tracked membership fee or contribution payment with automatic progressive receipt.",
+      "type": "object",
+      "properties": {
+        "receiptNumber": { "type": "string", "maxLength": 40 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberOwnerUid": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "memberFiscalCode": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["carta_online", "bonifico", "satispay", "contanti", "pos"] },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "year": { "type": "number" },
+        "causal": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pagato", "in_attesa", "rimborsato"] },
+        "externalRef": { "type": "string", "maxLength": 100 },
+        "etsSection": { "type": "string", "enum": ["A_interesse_generale", "B_attivita_diverse", "C_raccolta_fondi"] },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["receiptNumber", "memberId", "memberOwnerUid", "memberName", "memberFiscalCode", "amount", "method", "paymentDate", "year", "causal", "status", "externalRef", "etsSection", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ApsCommunication": {
+      "title": "ApsCommunication",
+      "description": "Logged email/SMS/WhatsApp communications sent to APS members.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string", "maxLength": 140 },
+        "channel": { "type": "string", "enum": ["email", "sms", "whatsapp"] },
+        "audience": { "type": "string", "enum": ["tutti_attivi", "in_scadenza", "scaduti", "volontari", "singolo", "lista_personalizzata"] },
+        "body": { "type": "string", "maxLength": 3000 },
+        "recipientsCount": { "type": "number" },
+        "attachmentUrl": { "type": "string", "maxLength": 500 },
+        "mailingListName": { "type": "string", "maxLength": 80 },
+        "sentByName": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subject", "channel", "audience", "body", "recipientsCount", "sentByName", "workspaceId", "createdBy", "createdAt"]
+    },
+    "ApsInvoice": {
+      "title": "ApsInvoice",
+      "description": "Electronic invoice (FatturaPA XML 1.2 SDI) for PA and private customers with L.398/91 tax support.",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "documentType": { "type": "string", "enum": ["TD01", "TD04", "TD06"] },
+        "format": { "type": "string", "enum": ["FPR12", "FPA12"] },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "recipientName": { "type": "string", "maxLength": 120 },
+        "recipientTaxId": { "type": "string", "maxLength": 30 },
+        "recipientSdiCode": { "type": "string", "maxLength": 10 },
+        "recipientPec": { "type": "string", "maxLength": 120 },
+        "recipientEmail": { "type": "string", "maxLength": 120 },
+        "recipientAddress": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 300 },
+        "netAmount": { "type": "number" },
+        "vatRate": { "type": "number" },
+        "vatAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "regime": { "type": "string", "enum": ["L398_91", "esente_art10", "fuori_campo", "ordinario"] },
+        "paymentMethod": { "type": "string", "enum": ["bonifico", "pos", "contanti", "carta_online"] },
+        "status": { "type": "string", "enum": ["bozza", "emessa", "inviata_sdi", "pagata"] },
+        "sentViaEmailAt": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceNumber", "documentType", "format", "issueDate", "recipientName", "recipientTaxId", "recipientSdiCode", "recipientPec", "recipientEmail", "recipientAddress", "description", "netAmount", "vatRate", "vatAmount", "totalAmount", "regime", "paymentMethod", "status", "sentViaEmailAt", "notes", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ApsAccessLog": {
+      "title": "ApsAccessLog",
+      "description": "QR membership card entrance verification log for APS events.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128 },
+        "eventTitle": { "type": "string", "maxLength": 140 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberNumber": { "type": "number" },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "scannedCode": { "type": "string", "maxLength": 160 },
+        "result": { "type": "string", "enum": ["consentito", "scaduto", "non_trovato"] },
+        "checkedDate": { "type": "string", "maxLength": 30 },
+        "checkedByName": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "eventTitle", "memberId", "memberNumber", "memberName", "scannedCode", "result", "checkedDate", "checkedByName", "workspaceId", "createdBy", "createdAt"]
+    },
+    "ApsEventRegistration": {
+      "title": "ApsEventRegistration",
+      "description": "Online event registration and event fee collection record.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128 },
+        "eventTitle": { "type": "string", "maxLength": 140 },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "attendeeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "attendeeEmail": { "type": "string", "maxLength": 120 },
+        "attendeePhone": { "type": "string", "maxLength": 30 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "feeAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["gratuito", "da_pagare", "pagato"] },
+        "paymentMethod": { "type": "string", "enum": ["carta_online", "bonifico", "satispay", "contanti", "pos", "nessuno"] },
+        "checkedIn": { "type": "boolean" },
+        "syncedToCash": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "eventTitle", "eventDate", "attendeeName", "attendeeEmail", "attendeePhone", "memberId", "ownerUid", "feeAmount", "paymentStatus", "paymentMethod", "checkedIn", "syncedToCash", "notes", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ApsPrivateMessage": {
+      "title": "ApsPrivateMessage",
+      "description": "Private 1-to-1 chat message between an APS member and the board/direttivo.",
+      "type": "object",
+      "properties": {
+        "threadOwnerUid": { "type": "string", "maxLength": 128 },
+        "threadOwnerName": { "type": "string", "maxLength": 100 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["socio", "direttivo"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "attachmentUrl": { "type": "string", "maxLength": 500 },
+        "readByAdmin": { "type": "boolean" },
+        "readByMember": { "type": "boolean" },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadOwnerUid", "threadOwnerName", "senderUid", "senderName", "senderRole", "text", "attachmentUrl", "readByAdmin", "readByMember", "workspaceId", "createdBy", "createdAt"]
+    },
+    "ApsDocument": {
+      "title": "ApsDocument",
+      "description": "Reusable APS document templates, generated printable PDFs, and per-member uploaded documents.",
+      "type": "object",
+      "properties": {
+        "docType": { "type": "string", "enum": ["modello", "documento", "documento_socio"] },
+        "category": { "type": "string", "enum": ["verbale_assemblea", "verbale_direttivo", "ammissione", "convocazione", "privacy_gdpr", "documento_identita", "certificato", "altro"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "content": { "type": "string", "maxLength": 20000 },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "fileUrl": { "type": "string", "maxLength": 60000 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "memberOwnerUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 80 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docType", "category", "title", "content", "fileName", "fileUrl", "memberId", "memberName", "memberOwnerUid", "updatedByName", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ApsDeadline": {
+      "title": "ApsDeadline",
+      "description": "RUNTS compliance deadlines, agenda reminders, and APS administrative schedule.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["runts", "fiscale", "tesseramento", "assicurazione", "assemblea", "altro"] },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "reminderDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["da_fare", "completata"] },
+        "assignedTo": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "dueDate", "reminderDays", "status", "assignedTo", "notes", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CloudSnapshot": {
+      "title": "CloudSnapshot",
+      "description": "Named online cloud save snapshot of the workspace stored in Firebase Firestore.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "maxLength": 240 },
+        "itemCount": { "type": "number" },
+        "payloadJson": { "type": "string", "minLength": 2, "maxLength": 200000 },
+        "workspaceId": { "type": "string", "enum": ["lsa-100celle"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "createdByName", "ownerUid", "summary", "itemCount", "payloadJson", "workspaceId", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": { "schema": "AdminRecord", "description": "Backend administrator registry." },
+    "/settings/{settingId}": { "schema": "WorkspaceSettings", "description": "Global customizable branding, theme colors, APS configuration, and entity labels." },
+    "/members/{uid}": { "schema": "Member", "description": "Public collective directory and membership gate." },
+    "/memberPrivate/{uid}": { "schema": "MemberPrivate", "description": "Private PII and tesseramento isolated to owner or admin." },
+    "/externalContacts/{contactId}": { "schema": "ExternalContact", "description": "Suppliers, technicians, artists directory." },
+    "/assemblies/{assemblyId}": { "schema": "Assembly", "description": "Assemblies with OdG and active minutes blocks." },
+    "/tasks/{taskId}": { "schema": "Task", "description": "Collective task board linked to assemblies and maintenance." },
+    "/polls/{pollId}": { "schema": "Poll", "description": "Asynchronous polls and proposals." },
+    "/polls/{pollId}/votes/{uid}": { "schema": "PollVote", "description": "Per-member votes for an async poll." },
+    "/events/{eventId}": { "schema": "Event", "description": "Casale space bookings, approvals, and volunteer shifts." },
+    "/inventoryItems/{itemId}": { "schema": "InventoryItem", "description": "Bar/Biosteria consumable inventory with QR and FIFO." },
+    "/equipment/{equipmentId}": { "schema": "EquipmentItem", "description": "Durable assets, loans, and maintenance reports." },
+    "/cashEntries/{entryId}": { "schema": "CashEntry", "description": "Prima Nota cash ledger entries by fund." },
+    "/reimbursements/{reimbId}": { "schema": "Reimbursement", "description": "Volunteer expense reimbursement queue." },
+    "/gasCatalog/{productId}": { "schema": "GasProduct", "description": "GAS local producer catalog." },
+    "/gasOrders/{orderId}": { "schema": "GasOrder", "description": "Individual GAS participant orders." },
+    "/courses/{courseId}": { "schema": "Course", "description": "Courses, participant roster, and attendance tracking." },
+    "/wikiPages/{pageId}": { "schema": "WikiPage", "description": "Casale onboarding manual and versioned files." },
+    "/auditLogs/{logId}": { "schema": "AuditLog", "description": "Gentle traceability log for undoable changes." },
+    "/apsMembers/{memberId}": { "schema": "ApsMember", "description": "RUNTS-compliant digital Libro Soci with strict PII isolation." },
+    "/apsPayments/{paymentId}": { "schema": "ApsPayment", "description": "Tracked membership fee payments and progressive receipts." },
+    "/apsCommunications/{commId}": { "schema": "ApsCommunication", "description": "Admin-managed log of Email/SMS/WhatsApp campaigns to members." },
+    "/apsInvoices/{invoiceId}": { "schema": "ApsInvoice", "description": "Fatturazione elettronica SDI XML 1.2 invoices for PA and private clients." },
+    "/apsAccessLogs/{logId}": { "schema": "ApsAccessLog", "description": "QR membership card entrance verification logs." },
+    "/apsEventRegistrations/{regId}": { "schema": "ApsEventRegistration", "description": "Online event registrations and event fee collection." },
+    "/apsPrivateMessages/{msgId}": { "schema": "ApsPrivateMessage", "description": "Private 1-to-1 chat between APS members and board." },
+    "/apsDocuments/{docId}": { "schema": "ApsDocument", "description": "APS templates, generated PDF documents, and member documents." },
+    "/apsDeadlines/{deadlineId}": { "schema": "ApsDeadline", "description": "Agenda and RUNTS compliance deadlines." },
+    "/cloudSnapshots/{snapshotId}": { "schema": "CloudSnapshot", "description": "Online cloud backup snapshots saved by users and admins." }
+  }
+}
