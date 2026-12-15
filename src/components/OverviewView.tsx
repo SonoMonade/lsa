@@ -55,6 +55,7 @@ interface Props {
   wikiPages: WikiPage[];
   apsPrivateMessages: ApsPrivateMessage[];
   apsMembers: ApsMember[];
+  pendingAccessCount?: number;
   onNavigate: (section: NavSection) => void;
   onConnectGoogleCalendar: () => void;
   onRefreshGoogleCalendar: () => void;
@@ -86,6 +87,7 @@ export const OverviewView: React.FC<Props> = ({
   wikiPages,
   apsPrivateMessages,
   apsMembers,
+  pendingAccessCount = 0,
   onNavigate,
   onConnectGoogleCalendar,
   onRefreshGoogleCalendar,
@@ -274,10 +276,14 @@ export const OverviewView: React.FC<Props> = ({
           {
             id: 'admin',
             label: getNavLabel('admin'),
-            subtitle: 'Colori, nomi, utenti e reset',
+            subtitle:
+              pendingAccessCount > 0
+                ? `${pendingAccessCount} richieste accesso in attesa`
+                : 'Colori, nomi, utenti e reset',
             icon: Shield,
             tileBg: 'bg-[#1E293B]/12 group-hover:bg-[#1E293B]',
             tileInk: 'text-[#0F172A] group-hover:text-white',
+            count: pendingAccessCount > 0 ? pendingAccessCount : undefined,
             onClick: () => onNavigate('admin'),
           },
         ]

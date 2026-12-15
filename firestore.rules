@@ -42,8 +42,11 @@ service cloud.firestore {
 
     function isCollectiveMember() {
       return isVerified() && (
-        exists(/databases/$(database)/documents/members/$(request.auth.uid)) ||
-        isAdmin()
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/members/$(request.auth.uid)).data.isActive == true
+        )
       );
     }
 
@@ -733,14 +736,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- 1. Collective Directory (Public Non-PII) ---
+    // --- 1. Collective Directory (Public Non-PII, Admin Approval Required) ---
     match /members/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isCollectiveMember());
       allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
       allow create: if isVerified() && isValidId(uid) && request.auth.uid == uid
         && isValidMember(incoming(), uid)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().isActive == false);
       allow update: if isVerified() && isValidId(uid)
         && isValidMember(incoming(), uid)
         && incoming().uid == existing().uid
@@ -749,7 +753,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'circle', 'roleLabel', 'skills', 'isActive', 'updatedAt']))
+          (
+            isOwner(uid)
+            && incoming().isActive == existing().isActive
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'circle', 'roleLabel', 'skills', 'updatedAt'])
+          )
         );
       allow delete: if isValidId(uid) && isAdmin();
     }

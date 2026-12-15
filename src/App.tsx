@@ -137,6 +137,7 @@ export default function App() {
   const [guestName, setGuestName] = useState<string>(() => loadGuestName());
   const [guestNameInput, setGuestNameInput] = useState<string>('');
   const [memberReady, setMemberReady] = useState(false);
+  const [memberApproved, setMemberApproved] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [authError, setAuthError] = useState('');
 
@@ -283,6 +284,7 @@ export default function App() {
       setUser(nextUser);
       setAuthReady(true);
       setMemberReady(false);
+      setMemberApproved(false);
       setIsAdmin(false);
       if (!nextUser) {
         clearGoogleAccessToken();
@@ -296,6 +298,13 @@ export default function App() {
       saveGuestModeFlag(false);
 
       try {
+        let userIsAdmin = nextUser.email === BOOTSTRAPPED_ADMIN_EMAIL;
+        if (!userIsAdmin) {
+          const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
+          userIsAdmin = adminSnap.exists();
+        }
+        setIsAdmin(userIsAdmin);
+
         const ref = doc(db, 'members', nextUser.uid);
         const snap = await getDoc(ref);
         if (!snap.exists()) {
@@ -303,20 +312,17 @@ export default function App() {
             uid: nextUser.uid,
             displayName: (nextUser.displayName || nextUser.email?.split('@')[0] || 'Volontario').slice(0, 80),
             circle: 'assemblea',
-            roleLabel: 'Volontario',
+            roleLabel: userIsAdmin ? 'Amministratore' : 'In attesa di approvazione',
             skills: [],
-            isActive: true,
+            isActive: userIsAdmin,
             workspaceId: WORKSPACE_ID,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-        }
-
-        if (nextUser.email === BOOTSTRAPPED_ADMIN_EMAIL) {
-          setIsAdmin(true);
+          setMemberApproved(userIsAdmin);
         } else {
-          const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-          setIsAdmin(adminSnap.exists());
+          const data = snap.data() as Partial<Member>;
+          setMemberApproved(userIsAdmin || Boolean(data.isActive));
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `members/${nextUser.uid}`);
@@ -420,9 +426,49 @@ export default function App() {
     return unsub;
   }, [authReady, uid]);
 
-  // Real-time collective listeners
+  // Real-time approval watcher on current user's member document (auto-unlocks as soon as Admin approves)
   useEffect(() => {
     if (!authReady || !uid || !memberReady) return;
+    if (isAdmin) {
+      setMemberApproved(true);
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'members', uid),
+      (snap) => {
+        if (snap.exists()) {
+          setMemberApproved(Boolean((snap.data() as Partial<Member>).isActive));
+        } else {
+          setMemberApproved(false);
+        }
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, `members/${uid}`)
+    );
+    return unsub;
+  }, [authReady, uid, memberReady, isAdmin]);
+
+  // Real-time collective listeners (only attached once Admin or approved collective member)
+  useEffect(() => {
+    if (!authReady || !uid || !memberReady || !memberApproved) {
+      if (!guestMode) {
+        setMembers([]);
+        setContacts([]);
+        setAssemblies([]);
+        setTasks([]);
+        setPolls([]);
+        setEvents([]);
+        setInventory([]);
+        setEquipment([]);
+        setCashEntries([]);
+        setReimbursements([]);
+        setGasCatalog([]);
+        setGasOrders([]);
+        setCourses([]);
+        setWikiPages([]);
+        setAuditLogs([]);
+      }
+      return;
+    }
 
     const sub = <T,>(colName: string, setter: React.Dispatch<React.SetStateAction<T[]>>, maxDocs = 60) => {
       const q = query(
@@ -460,11 +506,11 @@ export default function App() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, uid, memberReady]);
+  }, [authReady, uid, memberReady, memberApproved, guestMode]);
 
-  // PII-isolated APS / RUNTS listeners (admins see all workspace records; members see only their own)
+  // PII-isolated APS / RUNTS listeners (admins see all workspace records; approved members see only their own)
   useEffect(() => {
-    if (!authReady || !uid || !memberReady) {
+    if (!authReady || !uid || !memberReady || !memberApproved) {
       if (!guestMode) {
         setApsMembers([]);
         setApsPayments([]);
@@ -654,7 +700,7 @@ export default function App() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, uid, memberReady, isAdmin, guestMode]);
+  }, [authReady, uid, memberReady, memberApproved, isAdmin, guestMode]);
 
   const handleLogin = async (forceAccountSwitch = false) => {
     setAuthError('');
@@ -1020,6 +1066,53 @@ export default function App() {
     : guestName;
   const userEmail = user?.email || 'Modalità Ospite';
   const effectiveReady = isGuest || memberReady;
+  const pendingAccessCount = isAdmin ? members.filter((m) => !m.isActive).length : 0;
+
+  // Approval Gate: Block new non-admin Google accounts until an Admin approves them
+  if (!isGuest && user && memberReady && !memberApproved && !isAdmin) {
+    return (
+      <div className="min-h-dvh bg-canvas flex items-center justify-center p-5">
+        <div className="w-full max-w-md bg-surface border border-line rounded-2xl p-6 sm:p-8 space-y-5 shadow-sm text-center">
+          <div className="w-14 h-14 rounded-2xl bg-warn/14 text-warn flex items-center justify-center mx-auto">
+            <Shield className="w-7 h-7" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-bold text-ink">
+              Accesso in attesa di approvazione
+            </h1>
+            <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+              Ciao <strong className="text-ink">{userName}</strong>, la tua richiesta con{' '}
+              <span className="font-mono text-ink">{userEmail}</span> è stata inviata agli amministratori di{' '}
+              <strong>{settings.appName}</strong>.
+            </p>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Per tutelare i dati del Casale, i nuovi account vengono attivati manualmente da un Admin in{' '}
+              <strong>Admin & Back-End → Utenti & Ruoli</strong>. Appena verrai approvato, questa pagina si sbloccherà in automatico.
+            </p>
+          </div>
+
+          <div className="space-y-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setEnrollmentMode(true)}
+              className="w-full py-2.5 px-4 text-xs font-semibold text-accent bg-accent/10 border border-accent/25 hover:bg-accent/15 rounded-xl flex items-center justify-center gap-2"
+            >
+              <QrCode className="w-4 h-4" />
+              Iscrizione Online Soci APS h24
+            </button>
+            <button
+              type="button"
+              onClick={handleExitSession}
+              className="w-full py-2.5 px-4 text-xs font-semibold text-ink bg-canvas border border-line hover:border-brand rounded-xl flex items-center justify-center gap-2"
+            >
+              <LogOut className="w-4 h-4" />
+              Esci o cambia account Google
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const navItems = (
     isAdmin
@@ -1425,6 +1518,7 @@ export default function App() {
                   wikiPages={wikiPages}
                   apsPrivateMessages={apsPrivateMessages}
                   apsMembers={apsMembers}
+                  pendingAccessCount={pendingAccessCount}
                   onNavigate={setSection}
                   onConnectGoogleCalendar={handleConnectGoogleCalendar}
                   onRefreshGoogleCalendar={() => void refreshGoogleCalendar()}

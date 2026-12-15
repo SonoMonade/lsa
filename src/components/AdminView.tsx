@@ -553,20 +553,28 @@ export const AdminView: React.FC<Props> = ({
               ['users', 'Utenti, Admin & Tessere'],
               ['backend', 'Gestione Back-End'],
             ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                tab === id
-                  ? 'bg-surface text-ink shadow-xs'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          ).map(([id, label]) => {
+            const pendingCount = id === 'users' ? members.filter((m) => !m.isActive).length : 0;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  tab === id
+                    ? 'bg-surface text-ink shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <span>{label}</span>
+                {pendingCount > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-warn text-white leading-none">
+                    {pendingCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1156,12 +1164,84 @@ export const AdminView: React.FC<Props> = ({
 
       {tab === 'users' && (
         <div className="space-y-6">
+          {/* Pending Approval Requests Highlight Box */}
+          {members.filter((m) => !m.isActive).length > 0 && (
+            <div className="bg-surface border border-warn/45 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-warn/10 border-b border-warn/25 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-warn" />
+                  <h2 className="text-sm font-bold text-ink">
+                    Richieste di accesso in attesa di approvazione ({members.filter((m) => !m.isActive).length})
+                  </h2>
+                </div>
+                <span className="text-xs text-ink-muted">
+                  Questi account sono bloccati finché non premi Approva
+                </span>
+              </div>
+
+              <div className="divide-y divide-line/60">
+                {members
+                  .filter((m) => !m.isActive)
+                  .map((m) => {
+                    const priv = privateRecords[m.uid];
+                    return (
+                      <div key={m.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
+                        <div className="space-y-0.5">
+                          <div className="text-sm font-semibold text-ink">{m.displayName}</div>
+                          <div className="text-xs text-warn font-medium">
+                            In attesa di approvazione · Accesso bloccato
+                          </div>
+                          {priv?.email && (
+                            <div className="text-xs font-mono text-ink-muted">{priv.email}</div>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await updateDoc(doc(db, 'members', m.id), {
+                                  isActive: true,
+                                  roleLabel: m.roleLabel === 'In attesa di approvazione' ? 'Volontario' : m.roleLabel,
+                                  updatedAt: serverTimestamp(),
+                                });
+                                onNotify(`Accesso approvato per ${m.displayName}.`);
+                              } catch (err) {
+                                handleFirestoreError(err, OperationType.UPDATE, `members/${m.id}`);
+                              }
+                            }}
+                            className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#059669] rounded-lg hover:opacity-90"
+                          >
+                            Approva accesso
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await deleteDoc(doc(db, 'members', m.id));
+                                onNotify(`Richiesta di ${m.displayName} rimossa.`);
+                              } catch (err) {
+                                handleFirestoreError(err, OperationType.DELETE, `members/${m.id}`);
+                              }
+                            }}
+                            className="px-3 py-1.5 text-xs font-medium text-danger border border-danger/30 rounded-lg hover:bg-danger/10"
+                          >
+                            Rifiuta / Rimuovi
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           <div className="bg-surface border border-line rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-line flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-brand" />
                 <h2 className="text-sm font-semibold text-ink">
-                  Gestione Utenti, Ruoli Admin & Tesseramento ({members.length})
+                  Utenti Approvati, Ruoli Admin & Tesseramento ({members.filter((m) => m.isActive).length})
                 </h2>
               </div>
               <span className="text-xs text-ink-muted">
@@ -1170,60 +1250,64 @@ export const AdminView: React.FC<Props> = ({
             </div>
 
             <div className="divide-y divide-line/60">
-              {members.map((m) => {
-                const isRecordAdmin = adminsList.some((a) => a.uid === m.uid);
-                const isSelf = m.uid === userUid;
-                const priv = privateRecords[m.uid];
-                return (
-                  <div key={m.id} className="p-4 flex flex-wrap items-start justify-between gap-4">
-                    <div className="space-y-1">
-                      <div className="text-sm font-semibold text-ink">
-                        {m.displayName}{' '}
-                        {isSelf && <span className="text-xs font-normal text-accent">(Tu)</span>}
-                      </div>
-                      <div className="text-xs text-ink-muted">
-                        {m.roleLabel} · {m.isActive ? 'Attivo' : 'Sospeso'} ·{' '}
-                        {isRecordAdmin || (isSelf && userEmail === BOOTSTRAPPED_ADMIN_EMAIL)
-                          ? 'Amministratore Back-End'
-                          : 'Partecipante Collettivo'}
-                      </div>
-                      {priv && (
-                        <div className="text-xs font-mono text-ink-muted flex items-center gap-1.5 pt-1">
-                          <Lock className="w-3 h-3 text-accent shrink-0" />
-                          <span>
-                            {priv.email || '—'} · Tel: {priv.phone || '—'} · Tessera:{' '}
-                            {priv.cardNumber || 'non inserita'}
-                            {priv.cardExpiry ? ` (scad. ${priv.cardExpiry})` : ''}
-                          </span>
+              {members
+                .filter((m) => m.isActive)
+                .map((m) => {
+                  const isRecordAdmin = adminsList.some((a) => a.uid === m.uid);
+                  const isSelf = m.uid === userUid;
+                  const priv = privateRecords[m.uid];
+                  return (
+                    <div key={m.id} className="p-4 flex flex-wrap items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="text-sm font-semibold text-ink">
+                          {m.displayName}{' '}
+                          {isSelf && <span className="text-xs font-normal text-accent">(Tu)</span>}
                         </div>
-                      )}
-                    </div>
+                        <div className="text-xs text-ink-muted">
+                          {m.roleLabel} · Approvato ·{' '}
+                          {isRecordAdmin || (isSelf && userEmail === BOOTSTRAPPED_ADMIN_EMAIL)
+                            ? 'Amministratore Back-End'
+                            : 'Volontario Collettivo'}
+                        </div>
+                        {priv && (
+                          <div className="text-xs font-mono text-ink-muted flex items-center gap-1.5 pt-1">
+                            <Lock className="w-3 h-3 text-accent shrink-0" />
+                            <span>
+                              {priv.email || '—'} · Tel: {priv.phone || '—'} · Tessera:{' '}
+                              {priv.cardNumber || 'non inserita'}
+                              {priv.cardExpiry ? ` (scad. ${priv.cardExpiry})` : ''}
+                            </span>
+                          </div>
+                        )}
+                      </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleMemberActive(m)}
-                        className="px-3 py-1.5 text-xs font-medium text-ink border border-line rounded-lg hover:bg-canvas"
-                      >
-                        {m.isActive ? 'Sospendi' : 'Riattiva'}
-                      </button>
-                      {!isSelf && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleAdmin(m, isRecordAdmin)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                            isRecordAdmin
-                              ? 'text-danger border-danger/30 hover:bg-danger/10'
-                              : 'text-brand border-brand/30 hover:bg-brand/5'
-                          }`}
-                        >
-                          {isRecordAdmin ? 'Revoca Admin' : 'Promuovi Admin'}
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleMemberActive(m)}
+                            className="px-3 py-1.5 text-xs font-medium text-ink border border-line rounded-lg hover:bg-canvas"
+                          >
+                            Sospendi accesso
+                          </button>
+                        )}
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAdmin(m, isRecordAdmin)}
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                              isRecordAdmin
+                                ? 'text-danger border-danger/30 hover:bg-danger/10'
+                                : 'text-brand border-brand/30 hover:bg-brand/5'
+                            }`}
+                          >
+                            {isRecordAdmin ? 'Revoca Admin' : 'Promuovi Admin'}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           </div>
         </div>
