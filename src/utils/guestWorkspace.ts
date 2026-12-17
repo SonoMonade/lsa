@@ -14,6 +14,7 @@ import type {
   Member,
   PollItem,
   ReimbursementItem,
+  ShoppingItem,
   TaskItem,
   WikiPage,
 } from '../types';
@@ -84,6 +85,7 @@ export interface GuestWorkspaceBundle {
   equipment: EquipmentItem[];
   cashEntries: CashEntry[];
   reimbursements: ReimbursementItem[];
+  shoppingItems: ShoppingItem[];
   gasCatalog: GasProduct[];
   gasOrders: GasOrder[];
   courses: CourseItem[];
@@ -106,6 +108,7 @@ export function getEmptyWorkspaceData(): GuestWorkspaceBundle {
     equipment: [],
     cashEntries: [],
     reimbursements: [],
+    shoppingItems: [],
     gasCatalog: [],
     gasOrders: [],
     courses: [],

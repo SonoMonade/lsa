@@ -14,8 +14,10 @@ import {
 import {
   Database,
   Lock,
+  Mail,
   Menu,
   Palette,
+  Plus,
   RotateCcw,
   Save,
   Shield,
@@ -29,6 +31,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AdminRecord,
+  AdminWhitelistEntry,
   Assembly,
   CasaleEvent,
   CashEntry,
@@ -58,7 +61,6 @@ import {
   FUNDS,
   WORKSPACE_ID,
 } from '../types';
-import { seedStarterWorkspace } from '../utils/seedStarterData';
 
 interface Props {
   userUid: string;
@@ -334,13 +336,22 @@ export const AdminView: React.FC<Props> = ({
   const [draft, setDraft] = useState<WorkspaceSettings>(settings);
   const [activeColorKey, setActiveColorKey] = useState<ColorFieldKey>('primaryColor');
   const [saving, setSaving] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [wiping, setWiping] = useState(false);
   const [confirmWipe, setConfirmWipe] = useState(false);
 
+  const isSuperAdmin =
+    userEmail.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
   const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
+  const [adminWhitelist, setAdminWhitelist] = useState<AdminWhitelistEntry[]>([]);
   const [privateRecords, setPrivateRecords] = useState<Record<string, MemberPrivate>>({});
   const [loadedAdminData, setLoadedAdminData] = useState(false);
+
+  const [whitelistEmail, setWhitelistEmail] = useState('');
+  const [whitelistName, setWhitelistName] = useState('');
+  const [whitelistRole, setWhitelistRole] = useState('Admin & Back-End');
+  const [whitelistError, setWhitelistError] = useState('');
+  const [savingWhitelist, setSavingWhitelist] = useState(false);
 
   useEffect(() => {
     if (initialTab) setTab(initialTab);
@@ -355,13 +366,20 @@ export const AdminView: React.FC<Props> = ({
     let active = true;
     (async () => {
       try {
-        const [adminsSnap, privSnap] = await Promise.all([
+        const [adminsSnap, privSnap, whitelistSnap] = await Promise.all([
           getDocs(query(collection(db, 'admins'), limit(50))),
           getDocs(query(collection(db, 'memberPrivate'), limit(80))),
+          getDocs(query(collection(db, 'adminWhitelist'), limit(50))),
         ]);
         if (!active) return;
         setAdminsList(
           adminsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminRecord, 'id'>) }))
+        );
+        setAdminWhitelist(
+          whitelistSnap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AdminWhitelistEntry, 'id'>),
+          }))
         );
         const pMap: Record<string, MemberPrivate> = {};
         privSnap.docs.forEach((d) => {
@@ -441,8 +459,65 @@ export const AdminView: React.FC<Props> = ({
     applyPreset(COLOR_PRESETS[0].colors);
   };
 
+  const handleAddWhitelistEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    setWhitelistError('');
+    const cleanEmail = whitelistEmail.trim().toLowerCase();
+    if (!/^[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(cleanEmail) || cleanEmail.length > 120) {
+      setWhitelistError('Inserisci un indirizzo email Google valido.');
+      return;
+    }
+    if (cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+      setWhitelistError('Questa email è già il Super-Admin proprietario.');
+      return;
+    }
+    setSavingWhitelist(true);
+    try {
+      const combinedLabel = [whitelistName.trim(), whitelistRole.trim()]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 80);
+      const payload = {
+        email: cleanEmail,
+        label: combinedLabel || 'Admin & Back-End',
+        addedBy: userUid,
+        createdAt: serverTimestamp(),
+      };
+      await setDoc(doc(db, 'adminWhitelist', cleanEmail), payload);
+      setAdminWhitelist((prev) => [
+        ...prev.filter((w) => w.id !== cleanEmail),
+        {
+          id: cleanEmail,
+          email: cleanEmail,
+          label: payload.label,
+          addedBy: userUid,
+        },
+      ]);
+      setWhitelistEmail('');
+      setWhitelistName('');
+      setWhitelistRole('Admin & Back-End');
+      onNotify(`${cleanEmail} aggiunta alla lista ristretta Admin & Back-End.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `adminWhitelist/${cleanEmail}`);
+    } finally {
+      setSavingWhitelist(false);
+    }
+  };
+
+  const handleRemoveWhitelistEmail = async (entry: AdminWhitelistEntry) => {
+    if (!isSuperAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'adminWhitelist', entry.id));
+      setAdminWhitelist((prev) => prev.filter((w) => w.id !== entry.id));
+      onNotify(`${entry.email} rimossa dalla lista Admin & Back-End.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `adminWhitelist/${entry.id}`);
+    }
+  };
+
   const handleToggleAdmin = async (member: Member, currentlyAdmin: boolean) => {
-    if (member.uid === userUid) return;
+    if (!isSuperAdmin || member.uid === userUid) return;
     try {
       if (currentlyAdmin) {
         await deleteDoc(doc(db, 'admins', member.uid));
@@ -1164,6 +1239,154 @@ export const AdminView: React.FC<Props> = ({
 
       {tab === 'users' && (
         <div className="space-y-6">
+          {/* Restricted Admin & Back-End Email Whitelist */}
+          <div className="bg-surface border border-brand/35 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 bg-brand/8 border-b border-brand/20 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-brand" />
+                <div>
+                  <h2 className="text-sm font-bold text-ink">
+                    Lista Ristretta Admin & Back-End ({adminWhitelist.length + 1})
+                  </h2>
+                  <p className="text-[11px] text-ink-muted">
+                    Solo le persone presenti in questa lista possono accedere al pannello Admin e al Back-End del Casale.
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-brand/12 text-brand">
+                {isSuperAdmin ? 'Gestione esclusiva Super-Admin' : 'Solo lettura'}
+              </span>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {isSuperAdmin ? (
+                <form
+                  onSubmit={handleAddWhitelistEmail}
+                  className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end bg-canvas border border-line rounded-xl p-3.5"
+                >
+                  <div className="md:col-span-5">
+                    <label className="block text-[11px] font-semibold text-ink-muted mb-1">
+                      Email Google autorizzata *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      maxLength={120}
+                      value={whitelistEmail}
+                      onChange={(e) => setWhitelistEmail(e.target.value)}
+                      placeholder="nome.cognome@gmail.com"
+                      className="w-full px-3 py-2 text-xs bg-surface border border-line rounded-lg text-ink outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-[11px] font-semibold text-ink-muted mb-1">
+                      Nome persona
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={whitelistName}
+                      onChange={(e) => setWhitelistName(e.target.value)}
+                      placeholder="Es. Marco Rossi"
+                      className="w-full px-3 py-2 text-xs bg-surface border border-line rounded-lg text-ink outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-semibold text-ink-muted mb-1">
+                      Ruolo
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={whitelistRole}
+                      onChange={(e) => setWhitelistRole(e.target.value)}
+                      placeholder="Admin & Back-End"
+                      className="w-full px-3 py-2 text-xs bg-surface border border-line rounded-lg text-ink outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <button
+                      type="submit"
+                      disabled={savingWhitelist}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-brand-ink bg-brand rounded-lg hover:opacity-90 disabled:opacity-50"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {savingWhitelist ? 'Salvo...' : 'Aggiungi'}
+                    </button>
+                  </div>
+                  {whitelistError && (
+                    <div className="md:col-span-12 text-xs text-danger font-medium">
+                      {whitelistError}
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <div className="p-3 rounded-xl bg-canvas border border-line text-xs text-ink-muted">
+                  Solo l’account proprietario (<span className="font-mono text-ink">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) può aggiungere o rimuovere persone dalla lista ristretta Admin & Back-End.
+                </div>
+              )}
+
+              <div className="divide-y divide-line/60 border border-line rounded-xl overflow-hidden bg-surface">
+                {/* Super-Admin permanent row */}
+                <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-canvas/50">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-brand/12 text-brand flex items-center justify-center shrink-0">
+                      <Shield className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-ink truncate">
+                        Proprietario / Super-Admin
+                      </div>
+                      <div className="text-xs font-mono text-ink-muted truncate">
+                        {BOOTSTRAPPED_ADMIN_EMAIL}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-brand/12 text-brand">
+                    Permanente
+                  </span>
+                </div>
+
+                {adminWhitelist.length === 0 ? (
+                  <div className="px-4 py-4 text-xs text-ink-muted">
+                    Nessun altro Admin inserito in lista. Aggiungi sopra le email Google delle poche persone fidate a cui vuoi concedere i privilegi Admin & Back-End.
+                  </div>
+                ) : (
+                  adminWhitelist.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-accent/12 text-accent flex items-center justify-center shrink-0">
+                          <Mail className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-ink truncate">
+                            {entry.label || 'Admin & Back-End'}
+                          </div>
+                          <div className="text-xs font-mono text-ink-muted truncate">
+                            {entry.email}
+                          </div>
+                        </div>
+                      </div>
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveWhitelistEmail(entry)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-danger border border-danger/30 rounded-lg hover:bg-danger/10"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Rimuovi
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Pending Approval Requests Highlight Box */}
           {members.filter((m) => !m.isActive).length > 0 && (
             <div className="bg-surface border border-warn/45 rounded-xl overflow-hidden">
@@ -1245,7 +1468,7 @@ export const AdminView: React.FC<Props> = ({
                 </h2>
               </div>
               <span className="text-xs text-ink-muted">
-                Admin principale: <span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>
+                Super-Admin: <span className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</span>
               </span>
             </div>
 
@@ -1256,6 +1479,14 @@ export const AdminView: React.FC<Props> = ({
                   const isRecordAdmin = adminsList.some((a) => a.uid === m.uid);
                   const isSelf = m.uid === userUid;
                   const priv = privateRecords[m.uid];
+                  const memberEmailLower = (priv?.email || '').trim().toLowerCase();
+                  const isWhitelisted =
+                    Boolean(memberEmailLower) &&
+                    adminWhitelist.some((w) => w.email === memberEmailLower);
+                  const isMemberSuperAdmin =
+                    memberEmailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() ||
+                    (isSelf && isSuperAdmin);
+
                   return (
                     <div key={m.id} className="p-4 flex flex-wrap items-start justify-between gap-4">
                       <div className="space-y-1">
@@ -1265,7 +1496,11 @@ export const AdminView: React.FC<Props> = ({
                         </div>
                         <div className="text-xs text-ink-muted">
                           {m.roleLabel} · Approvato ·{' '}
-                          {isRecordAdmin || (isSelf && userEmail === BOOTSTRAPPED_ADMIN_EMAIL)
+                          {isMemberSuperAdmin
+                            ? 'Super-Admin Proprietario'
+                            : isWhitelisted
+                            ? 'Admin & Back-End (in lista autorizzata)'
+                            : isRecordAdmin
                             ? 'Amministratore Back-End'
                             : 'Volontario Collettivo'}
                         </div>
@@ -1282,7 +1517,7 @@ export const AdminView: React.FC<Props> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        {!isSelf && (
+                        {!isSelf && !isMemberSuperAdmin && (
                           <button
                             type="button"
                             onClick={() => handleToggleMemberActive(m)}
@@ -1291,7 +1526,7 @@ export const AdminView: React.FC<Props> = ({
                             Sospendi accesso
                           </button>
                         )}
-                        {!isSelf && (
+                        {isSuperAdmin && !isSelf && !isMemberSuperAdmin && !isWhitelisted && (
                           <button
                             type="button"
                             onClick={() => handleToggleAdmin(m, isRecordAdmin)}
@@ -1342,6 +1577,7 @@ export const AdminView: React.FC<Props> = ({
                             'equipment',
                             'cashEntries',
                             'reimbursements',
+                            'shoppingItems',
                             'gasCatalog',
                             'gasOrders',
                             'courses',
@@ -1364,7 +1600,7 @@ export const AdminView: React.FC<Props> = ({
                             await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, colName, d.id))));
                           }
                           setConfirmWipe(false);
-                          onNotify('Tutti i dati operativi sono stati azzerati: lo spazio è ora completamente vuoto.');
+                          onNotify('Tutti i dati operativi sono stati azzerati (il calendario collegato è stato mantenuto).');
                         } catch (err) {
                           handleFirestoreError(err, OperationType.DELETE, 'workspace-reset');
                         } finally {
@@ -1394,24 +1630,6 @@ export const AdminView: React.FC<Props> = ({
                     Svuota tutti i dati (Spazio vuoto)
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  disabled={seeding}
-                  onClick={async () => {
-                    setSeeding(true);
-                    try {
-                      await seedStarterWorkspace(userUid, userName);
-                      onNotify('Dati di esempio del Casale caricati.');
-                    } finally {
-                      setSeeding(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-ink-muted border border-line rounded-lg hover:bg-canvas"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {seeding ? 'Caricamento...' : 'Carica dati demo'}
-                </button>
               </div>
             </div>
 

@@ -130,12 +130,12 @@ export const DEFAULT_APS_CONFIG: ApsConfig = {
   bankInitialBalance: 0,
   cashInitialBalance: 0,
   budgetTargets: {
-    A_in: 4000,
-    A_out: 2500,
-    B_in: 1500,
-    B_out: 800,
-    C_in: 1000,
-    C_out: 200,
+    A_in: 0,
+    A_out: 0,
+    B_in: 0,
+    B_out: 0,
+    C_in: 0,
+    C_out: 0,
   },
   mailingLists: [],
 };
@@ -172,6 +172,57 @@ export interface AdminRecord {
   addedBy: string;
   createdAt?: Timestamp;
 }
+
+export interface AdminWhitelistEntry {
+  id: string; // normalized lowercase email
+  email: string;
+  label: string;
+  addedBy: string;
+  createdAt?: Timestamp;
+}
+
+export type PersonalAccentTheme =
+  | 'brand'
+  | 'teal'
+  | 'blue'
+  | 'emerald'
+  | 'amber'
+  | 'violet'
+  | 'rose';
+
+export interface PersonalPagePrefs {
+  ownerId: string;
+  customTitle: string;
+  customSubtitle: string;
+  accentTheme: PersonalAccentTheme;
+  defaultLanding: 'overview' | 'personal';
+  mailboxAddress: string;
+  showMailWidget: boolean;
+  showCalendarWidget: boolean;
+  showTasksWidget: boolean;
+  showShiftsWidget: boolean;
+  showShoppingWidget: boolean;
+  showNotesWidget: boolean;
+  personalNotes: string;
+  pinnedShortcuts: NavSection[];
+  updatedAt?: Timestamp;
+}
+
+export const DEFAULT_PERSONAL_PREFS: Omit<PersonalPagePrefs, 'ownerId' | 'updatedAt'> = {
+  customTitle: 'La Mia Pagina',
+  customSubtitle: 'Mail info@lsacentocelle.it, appuntamenti, attività e appunti personali',
+  accentTheme: 'brand',
+  defaultLanding: 'overview',
+  mailboxAddress: 'info@lsacentocelle.it',
+  showMailWidget: true,
+  showCalendarWidget: true,
+  showTasksWidget: true,
+  showShiftsWidget: true,
+  showShoppingWidget: true,
+  showNotesWidget: true,
+  personalNotes: '',
+  pinnedShortcuts: ['spaces', 'economy', 'governance', 'inventory'],
+};
 
 export const DEFAULT_SETTINGS: WorkspaceSettings = {
   appName: 'LSA 100celle',
@@ -375,6 +426,17 @@ export interface EquipmentItem {
   updatedAt?: Timestamp;
 }
 
+export const TAG_COLOR_PALETTE: { label: string; hex: string }[] = [
+  { label: 'Bordeaux', hex: '#7B1E2B' },
+  { label: 'Ottanio', hex: '#0D9488' },
+  { label: 'Blu', hex: '#2563EB' },
+  { label: 'Verde', hex: '#059669' },
+  { label: 'Ambra', hex: '#D97706' },
+  { label: 'Viola', hex: '#7C3AED' },
+  { label: 'Rosa', hex: '#DB2777' },
+  { label: 'Ardesia', hex: '#475569' },
+];
+
 export interface CashEntry {
   id: string;
   fund: FundId;
@@ -385,6 +447,8 @@ export interface CashEntry {
   description: string;
   date: string;
   reimbursedFromId: string;
+  tagLabel?: string;
+  tagColor?: string;
   createdByName: string;
   workspaceId: typeof WORKSPACE_ID;
   createdBy: string;
@@ -403,6 +467,33 @@ export interface ReimbursementItem {
   receiptNote: string;
   receiptPreviewUrl: string;
   status: 'da_rimborsare' | 'rimborsata';
+  tagLabel?: string;
+  tagColor?: string;
+  workspaceId: typeof WORKSPACE_ID;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ShoppingContributor {
+  id: string;
+  name: string;
+  amount: number;
+  paid: boolean;
+}
+
+export interface ShoppingItem {
+  id: string;
+  name: string;
+  quantityNote: string;
+  estimatedCost: number;
+  fund: FundId;
+  tagLabel?: string;
+  tagColor?: string;
+  buyerName: string;
+  contributors: ShoppingContributor[];
+  notes: string;
+  status: 'da_comprare' | 'acquistato';
   workspaceId: typeof WORKSPACE_ID;
   createdBy: string;
   createdAt?: Timestamp;
@@ -418,6 +509,8 @@ export interface GasProduct {
   available: boolean;
   deliveryDate: string;
   windowOpen: boolean;
+  tagLabel?: string;
+  tagColor?: string;
   workspaceId: typeof WORKSPACE_ID;
   createdBy: string;
   createdAt?: Timestamp;
@@ -467,6 +560,8 @@ export interface CourseItem {
   participantsCount: number;
   collectedTotal: number;
   status: 'attivo' | 'pausa' | 'concluso';
+  tagLabel?: string;
+  tagColor?: string;
   enrolledMembers?: CourseParticipant[];
   attendanceSessions?: CourseAttendanceSession[];
   workspaceId: typeof WORKSPACE_ID;
@@ -716,6 +811,7 @@ export interface CloudSnapshot {
 }
 
 export type NavSection =
+  | 'personal'
   | 'overview'
   | 'governance'
   | 'spaces'
@@ -727,6 +823,7 @@ export type NavSection =
   | 'admin';
 
 export const DEFAULT_NAV_LABELS: Record<NavSection, string> = {
+  personal: 'La Mia Pagina',
   overview: 'Quadro Operativo',
   governance: 'Governance & Assemblee',
   spaces: 'Spazi, Calendario & Turni',

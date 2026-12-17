@@ -33,10 +33,19 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == uid;
     }
 
+    function isSuperAdmin() {
+      return isVerified() && request.auth.token.email.lower() == 'glr.angelini@gmail.com';
+    }
+
+    function isValidEmailDocId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 120 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function isAdmin() {
       return isVerified() && (
+        isSuperAdmin() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'glr.angelini@gmail.com'
+        exists(/databases/$(database)/documents/adminWhitelist/$(request.auth.token.email.lower()))
       );
     }
 
@@ -236,9 +245,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isOptionalTagColor(val) {
+      return val is string && (val == '' || (val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$')));
+    }
+
     function isValidCashEntry(data) {
       return data.keys().hasAll(['fund', 'entryType', 'amount', 'electronicAmount', 'floatAmount', 'description', 'date', 'reimbursedFromId', 'createdByName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['fund', 'entryType', 'amount', 'electronicAmount', 'floatAmount', 'description', 'date', 'reimbursedFromId', 'createdByName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['fund', 'entryType', 'amount', 'electronicAmount', 'floatAmount', 'description', 'date', 'reimbursedFromId', 'tagLabel', 'tagColor', 'createdByName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
         && isValidFund(data.fund)
         && data.entryType in ['entrata', 'uscita', 'chiusura_serata']
         && data.amount is number && data.amount >= -1000000 && data.amount <= 1000000
@@ -247,6 +260,8 @@ service cloud.firestore {
         && isBoundedString(data.description, 1, 200)
         && isBoundedString(data.date, 4, 20)
         && isBoundedString(data.reimbursedFromId, 0, 128)
+        && (!('tagLabel' in data) || isBoundedString(data.tagLabel, 0, 40))
+        && (!('tagColor' in data) || isOptionalTagColor(data.tagColor))
         && isBoundedString(data.createdByName, 1, 80)
         && isValidWorkspace(data)
         && isValidId(data.createdBy)
@@ -256,7 +271,7 @@ service cloud.firestore {
 
     function isValidReimbursement(data) {
       return data.keys().hasAll(['title', 'amount', 'fund', 'requesterUid', 'requesterName', 'date', 'receiptNote', 'receiptPreviewUrl', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'amount', 'fund', 'requesterUid', 'requesterName', 'date', 'receiptNote', 'receiptPreviewUrl', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'amount', 'fund', 'requesterUid', 'requesterName', 'date', 'receiptNote', 'receiptPreviewUrl', 'status', 'tagLabel', 'tagColor', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
         && isBoundedString(data.title, 1, 140)
         && data.amount is number && data.amount > 0 && data.amount <= 100000
         && isValidFund(data.fund)
@@ -266,15 +281,49 @@ service cloud.firestore {
         && isBoundedString(data.receiptNote, 0, 240)
         && isBoundedString(data.receiptPreviewUrl, 0, 45000)
         && data.status in ['da_rimborsare', 'rimborsata']
+        && (!('tagLabel' in data) || isBoundedString(data.tagLabel, 0, 40))
+        && (!('tagColor' in data) || isOptionalTagColor(data.tagColor))
         && isValidWorkspace(data)
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidShoppingItem(data) {
+      return data.keys().hasAll(['name', 'quantityNote', 'estimatedCost', 'fund', 'buyerName', 'contributors', 'notes', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'quantityNote', 'estimatedCost', 'fund', 'tagLabel', 'tagColor', 'buyerName', 'contributors', 'notes', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.name, 1, 140)
+        && isBoundedString(data.quantityNote, 0, 60)
+        && data.estimatedCost is number && data.estimatedCost >= 0 && data.estimatedCost <= 100000
+        && isValidFund(data.fund)
+        && (!('tagLabel' in data) || isBoundedString(data.tagLabel, 0, 40))
+        && (!('tagColor' in data) || isOptionalTagColor(data.tagColor))
+        && isBoundedString(data.buyerName, 0, 80)
+        && data.contributors is list && data.contributors.size() <= 40
+        && (data.contributors.size() == 0 || data.contributors[0] is map)
+        && isBoundedString(data.notes, 0, 300)
+        && data.status in ['da_comprare', 'acquistato']
+        && isValidWorkspace(data)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarSync(data) {
+      return data.keys().hasAll(['calendarId', 'events', 'syncedByName', 'workspaceId', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['calendarId', 'events', 'syncedByName', 'workspaceId', 'updatedBy', 'updatedAt'])
+        && isBoundedString(data.calendarId, 1, 200)
+        && data.events is list && data.events.size() <= 160
+        && (data.events.size() == 0 || data.events[0] is map)
+        && isBoundedString(data.syncedByName, 1, 80)
+        && isValidWorkspace(data)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidGasProduct(data) {
       return data.keys().hasAll(['producer', 'productName', 'unit', 'price', 'available', 'deliveryDate', 'windowOpen', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['producer', 'productName', 'unit', 'price', 'available', 'deliveryDate', 'windowOpen', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['producer', 'productName', 'unit', 'price', 'available', 'deliveryDate', 'windowOpen', 'tagLabel', 'tagColor', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
         && isBoundedString(data.producer, 1, 100)
         && isBoundedString(data.productName, 1, 120)
         && isBoundedString(data.unit, 1, 30)
@@ -282,6 +331,8 @@ service cloud.firestore {
         && data.available is bool
         && isBoundedString(data.deliveryDate, 4, 20)
         && data.windowOpen is bool
+        && (!('tagLabel' in data) || isBoundedString(data.tagLabel, 0, 40))
+        && (!('tagColor' in data) || isOptionalTagColor(data.tagColor))
         && isValidWorkspace(data)
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
@@ -310,7 +361,7 @@ service cloud.firestore {
 
     function isValidCourse(data) {
       return data.keys().hasAll(['title', 'teacherName', 'schedule', 'spaceId', 'suggestedFee', 'participantsCount', 'collectedTotal', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'teacherName', 'schedule', 'spaceId', 'suggestedFee', 'participantsCount', 'collectedTotal', 'status', 'enrolledMembers', 'attendanceSessions', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'teacherName', 'schedule', 'spaceId', 'suggestedFee', 'participantsCount', 'collectedTotal', 'status', 'tagLabel', 'tagColor', 'enrolledMembers', 'attendanceSessions', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt'])
         && isBoundedString(data.title, 1, 120)
         && isBoundedString(data.teacherName, 1, 80)
         && isBoundedString(data.schedule, 1, 80)
@@ -319,6 +370,8 @@ service cloud.firestore {
         && data.participantsCount is number && data.participantsCount >= 0 && data.participantsCount <= 1000
         && data.collectedTotal is number && data.collectedTotal >= 0 && data.collectedTotal <= 1000000
         && data.status in ['attivo', 'pausa', 'concluso']
+        && (!('tagLabel' in data) || isBoundedString(data.tagLabel, 0, 40))
+        && (!('tagColor' in data) || isOptionalTagColor(data.tagColor))
         && (!('enrolledMembers' in data) || (data.enrolledMembers is list && data.enrolledMembers.size() <= 80))
         && (!('attendanceSessions' in data) || (data.attendanceSessions is list && data.attendanceSessions.size() <= 60))
         && isValidWorkspace(data)
@@ -402,7 +455,7 @@ service cloud.firestore {
         && data.circleLabels is map && data.circleLabels.size() <= 12
         && data.spaceLabels is map && data.spaceLabels.size() <= 12
         && data.fundLabels is map && data.fundLabels.size() <= 12
-        && (!('navLabels' in data) || (data.navLabels is map && data.navLabels.size() <= 10))
+        && (!('navLabels' in data) || (data.navLabels is map && data.navLabels.size() <= 14))
         && (!('apsConfig' in data) || (data.apsConfig is map && data.apsConfig.size() <= 24))
         && isValidWorkspace(data)
         && isValidId(data.updatedBy)
@@ -416,6 +469,45 @@ service cloud.firestore {
         && isBoundedString(data.displayName, 1, 80)
         && isValidId(data.addedBy)
         && data.createdAt is timestamp;
+    }
+
+    function isValidAdminWhitelistEntry(data, emailId) {
+      return data.keys().hasAll(['email', 'label', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'label', 'addedBy', 'createdAt'])
+        && isValidEmailDocId(data.email) && data.email == emailId
+        && isBoundedString(data.label, 0, 80)
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPersonalPrefs(data, uid) {
+      return data.keys().hasAll([
+          'ownerId', 'customTitle', 'customSubtitle', 'accentTheme', 'defaultLanding',
+          'mailboxAddress', 'showMailWidget', 'showCalendarWidget', 'showTasksWidget',
+          'showShiftsWidget', 'showShoppingWidget', 'showNotesWidget', 'personalNotes',
+          'pinnedShortcuts', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'customTitle', 'customSubtitle', 'accentTheme', 'defaultLanding',
+          'mailboxAddress', 'showMailWidget', 'showCalendarWidget', 'showTasksWidget',
+          'showShiftsWidget', 'showShoppingWidget', 'showNotesWidget', 'personalNotes',
+          'pinnedShortcuts', 'updatedAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == uid
+        && isBoundedString(data.customTitle, 1, 80)
+        && isBoundedString(data.customSubtitle, 0, 140)
+        && data.accentTheme in ['brand', 'teal', 'blue', 'emerald', 'amber', 'violet', 'rose']
+        && data.defaultLanding in ['overview', 'personal']
+        && isBoundedString(data.mailboxAddress, 0, 120)
+        && data.showMailWidget is bool
+        && data.showCalendarWidget is bool
+        && data.showTasksWidget is bool
+        && data.showShiftsWidget is bool
+        && data.showShoppingWidget is bool
+        && data.showNotesWidget is bool
+        && isBoundedString(data.personalNotes, 0, 4000)
+        && data.pinnedShortcuts is list && data.pinnedShortcuts.size() <= 10
+        && data.updatedAt is timestamp;
     }
 
     function isValidApsMember(data) {
@@ -699,16 +791,42 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // --- Admin Registry (managed strictly by existing Admins) ---
+    // --- Admin Registry (managed strictly by Super-Admin owner) ---
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin() && resource.data.uid is string;
-      allow create: if isAdmin() && isValidId(uid)
+      allow create: if isSuperAdmin() && isValidId(uid)
         && isValidAdminRecord(incoming(), uid)
         && incoming().addedBy == request.auth.uid
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+      allow delete: if isSuperAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // --- Admin & Back-End Email Whitelist (strictly managed by Super-Admin owner) ---
+    match /adminWhitelist/{emailId} {
+      allow get: if isVerified() && isValidEmailDocId(emailId) && (request.auth.token.email.lower() == emailId || isAdmin());
+      allow list: if isAdmin() && resource.data.email is string;
+      allow create: if isSuperAdmin() && isValidEmailDocId(emailId)
+        && isValidAdminWhitelistEntry(incoming(), emailId)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidEmailDocId(emailId);
+    }
+
+    // --- Strictly Private Per-User Personal Page Preferences & Notes ---
+    match /memberPersonal/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) && isValidId(uid)
+        && isValidPersonalPrefs(incoming(), uid)
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(uid) && isValidId(uid)
+        && isValidPersonalPrefs(incoming(), uid)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && isOwner(uid);
     }
 
     // --- Workspace Branding, Colors & Labels Settings ---
@@ -964,7 +1082,7 @@ service cloud.firestore {
       allow delete: if isValidId(equipmentId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
     }
 
-    // --- 4A. Prima Nota / Cash Entries ---
+    // --- 4A. Prima Nota / Cash Entries (Full Collaborative Edit + Labels/Colors) ---
     match /cashEntries/{entryId} {
       allow get: if isValidId(entryId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
       allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
@@ -981,12 +1099,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['amount', 'description', 'updatedAt']))
+          incoming().diff(existing()).affectedKeys().hasOnly(['fund', 'entryType', 'amount', 'electronicAmount', 'floatAmount', 'description', 'date', 'tagLabel', 'tagColor', 'updatedAt'])
         );
-      allow delete: if isValidId(entryId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+      allow delete: if isValidId(entryId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
     }
 
-    // --- 4B. Reimbursements ---
+    // --- 4B. Reimbursements (Full Collaborative Edit + Labels/Colors) ---
     match /reimbursements/{reimbId} {
       allow get: if isValidId(reimbId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
       allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
@@ -1006,9 +1124,47 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (existing().status == 'da_rimborsare' && incoming().status == 'rimborsata' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'fund', 'date', 'receiptNote', 'receiptPreviewUrl', 'status', 'tagLabel', 'tagColor', 'updatedAt'])
         );
-      allow delete: if isValidId(reimbId) && isCollectiveMember() && ((existing().createdBy == request.auth.uid && existing().status == 'da_rimborsare') || isAdmin());
+      allow delete: if isValidId(reimbId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+    }
+
+    // --- 4B-bis. Prossime Cose da Comprare & Chi Mette Cosa ---
+    match /shoppingItems/{itemId} {
+      allow get: if isValidId(itemId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(itemId)
+        && isValidShoppingItem(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(itemId)
+        && isValidShoppingItem(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantityNote', 'estimatedCost', 'fund', 'tagLabel', 'tagColor', 'buyerName', 'contributors', 'notes', 'status', 'updatedAt'])
+        );
+      allow delete: if isValidId(itemId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+    }
+
+    // --- 4B-ter. Shared Google Calendar Synced Events Cache (No OAuth tokens stored) ---
+    match /calendarSync/{docId} {
+      allow get: if isValidId(docId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
+      allow list: if isCollectiveMember() && resource.data.workspaceId == 'lsa-100celle';
+      allow create: if isCollectiveMember() && isValidId(docId)
+        && isValidCalendarSync(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isCollectiveMember() && isValidId(docId)
+        && isValidCalendarSync(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isAdmin();
     }
 
     // --- 4C. GAS Catalog ---
@@ -1028,9 +1184,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['price', 'available', 'windowOpen', 'deliveryDate', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['producer', 'productName', 'unit', 'price', 'available', 'windowOpen', 'deliveryDate', 'tagLabel', 'tagColor', 'updatedAt'])
         );
-      allow delete: if isValidId(productId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+      allow delete: if isValidId(productId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
     }
 
     // --- 4D. GAS Orders ---
@@ -1077,9 +1233,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount', 'collectedTotal', 'status', 'enrolledMembers', 'attendanceSessions', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'teacherName', 'schedule', 'spaceId', 'suggestedFee', 'participantsCount', 'collectedTotal', 'status', 'tagLabel', 'tagColor', 'enrolledMembers', 'attendanceSessions', 'updatedAt'])
         );
-      allow delete: if isValidId(courseId) && isCollectiveMember() && (existing().createdBy == request.auth.uid || isAdmin());
+      allow delete: if isValidId(courseId) && isCollectiveMember() && existing().workspaceId == 'lsa-100celle';
     }
 
     // --- 5. Wiki Manuals & Sovereign Versioned Archive ---

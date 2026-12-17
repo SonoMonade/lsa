@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Shield,
   Tablet,
+  UserRound,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -36,6 +37,8 @@ import {
   SHARED_GOOGLE_CALENDAR_SHORT_URL,
   type GoogleCalendarEvent,
 } from '../utils/googleCalendar';
+import { CASALE_MAILBOX_EMAIL, type GmailMessageSummary } from '../utils/gmailApi';
+import type { GoogleTaskItem } from '../utils/googleTasksApi';
 
 interface Props {
   userUid: string;
@@ -48,9 +51,18 @@ interface Props {
   googleCalConnected: boolean;
   googleCalLoading: boolean;
   googleCalError: string | null;
+  gmailMessages?: GmailMessageSummary[];
+  gmailConnected?: boolean;
+  gmailConnectedEmail?: string;
+  gmailLoading?: boolean;
+  googleTasks?: GoogleTaskItem[];
+  googleTasksConnected?: boolean;
+  googleTasksLoading?: boolean;
+  googleTasksError?: string | null;
   inventory: InventoryItem[];
   tasks: TaskItem[];
   cashEntries: CashEntry[];
+  shoppingPendingCount?: number;
   assemblies: Assembly[];
   wikiPages: WikiPage[];
   apsPrivateMessages: ApsPrivateMessage[];
@@ -59,6 +71,10 @@ interface Props {
   onNavigate: (section: NavSection) => void;
   onConnectGoogleCalendar: () => void;
   onRefreshGoogleCalendar: () => void;
+  onConnectGmail?: (loginHint?: string) => void;
+  onRefreshGmail?: () => void;
+  onConnectGoogleTasks?: () => void;
+  onRefreshGoogleTasks?: () => void;
   onOpenCloudSave: () => void;
   onOpenKiosk: () => void;
   onNotify: (msg: string) => void;
@@ -80,9 +96,18 @@ export const OverviewView: React.FC<Props> = ({
   googleCalConnected,
   googleCalLoading,
   googleCalError,
+  gmailMessages = [],
+  gmailConnected = false,
+  gmailConnectedEmail = '',
+  gmailLoading = false,
+  googleTasks = [],
+  googleTasksConnected = false,
+  googleTasksLoading = false,
+  googleTasksError = null,
   inventory,
   tasks,
   cashEntries,
+  shoppingPendingCount = 0,
   assemblies,
   wikiPages,
   apsPrivateMessages,
@@ -91,6 +116,10 @@ export const OverviewView: React.FC<Props> = ({
   onNavigate,
   onConnectGoogleCalendar,
   onRefreshGoogleCalendar,
+  onConnectGmail,
+  onRefreshGmail,
+  onConnectGoogleTasks,
+  onRefreshGoogleTasks,
   onOpenCloudSave,
   onOpenKiosk,
   onNotify,
@@ -144,21 +173,35 @@ export const OverviewView: React.FC<Props> = ({
 
     const pendingApps = isAdmin ? apsMembers.filter((m) => m.status === 'in_attesa') : [];
 
-    return {
-      unreadMsgs: unreadMsgs.slice(0, 3),
-      pendingApps: pendingApps.slice(0, 2),
-      total: unreadMsgs.length + pendingApps.length,
-    };
-  }, [apsPrivateMessages, apsMembers, isAdmin]);
+    const gmailUnread = gmailMessages.filter((g) => g.isUnread);
+    const gmailPreview = (gmailUnread.length > 0 ? gmailUnread : gmailMessages).slice(0, 3);
 
-  // 3. Attività da svolgere (compiti aperti)
+    return {
+      gmailPreview,
+      gmailUnreadCount: gmailUnread.length,
+      unreadMsgs: unreadMsgs.slice(0, 2),
+      pendingApps: pendingApps.slice(0, 2),
+      total: gmailUnread.length + unreadMsgs.length + pendingApps.length,
+    };
+  }, [apsPrivateMessages, apsMembers, isAdmin, gmailMessages]);
+
+  // 3. Attività da svolgere (compiti aperti del Casale + Google Tasks)
   const openTasks = useMemo(
     () =>
       [...tasks]
         .filter((t) => t.status !== 'fatto')
         .sort((a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'))
-        .slice(0, 4),
+        .slice(0, 3),
     [tasks]
+  );
+
+  const openGoogleTasks = useMemo(
+    () =>
+      googleTasks
+        .filter((g) => g.status === 'needsAction')
+        .sort((a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'))
+        .slice(0, 3),
+    [googleTasks]
   );
 
   const handleCompleteTask = async (task: TaskItem) => {
@@ -184,6 +227,16 @@ export const OverviewView: React.FC<Props> = ({
     count?: number;
     onClick: () => void;
   }[] = [
+    {
+      id: 'personal',
+      label: getNavLabel('personal'),
+      subtitle: 'Mail info@lsacentocelle.it, agenda e note',
+      icon: UserRound,
+      tileBg: 'bg-brand/14 group-hover:bg-brand',
+      tileInk: 'text-brand group-hover:text-brand-ink',
+      count: pendingReplies.gmailUnreadCount > 0 ? pendingReplies.gmailUnreadCount : undefined,
+      onClick: () => onNavigate('personal'),
+    },
     {
       id: 'spaces',
       label: getNavLabel('spaces'),
@@ -227,11 +280,14 @@ export const OverviewView: React.FC<Props> = ({
     {
       id: 'economy',
       label: getNavLabel('economy'),
-      subtitle: 'Cassa, rimborsi e GAS',
+      subtitle:
+        shoppingPendingCount > 0
+          ? `${shoppingPendingCount} cose da comprare · Casse & Rimborsi`
+          : 'Casse, rimborsi, da comprare e GAS',
       icon: Wallet,
       tileBg: 'bg-[#0D9488]/12 group-hover:bg-[#0D9488]',
       tileInk: 'text-[#0F766E] group-hover:text-white',
-      count: cashEntries.length,
+      count: cashEntries.length + shoppingPendingCount,
       onClick: () => onNavigate('economy'),
     },
     {
@@ -419,7 +475,7 @@ export const OverviewView: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* 2. Mail e messaggi a cui rispondere */}
+        {/* 2. Mail info@lsacentocelle.it e messaggi a cui rispondere */}
         <div className="bg-surface border border-line rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -432,25 +488,70 @@ export const OverviewView: React.FC<Props> = ({
                     Mail a cui rispondere
                   </h2>
                   <div className="text-[11px] text-ink-muted truncate">
-                    Messaggi e domande soci
+                    {gmailConnected
+                      ? gmailConnectedEmail || CASALE_MAILBOX_EMAIL
+                      : `${CASALE_MAILBOX_EMAIL} & soci`}
                   </div>
                 </div>
               </div>
-              <span
-                className={`text-xs font-mono font-semibold tabular-nums ${
-                  pendingReplies.total > 0 ? 'text-brand' : 'text-ink-muted'
-                }`}
-              >
-                {pendingReplies.total}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {gmailConnected && onRefreshGmail && (
+                  <button
+                    type="button"
+                    onClick={onRefreshGmail}
+                    disabled={gmailLoading}
+                    title="Aggiorna Gmail"
+                    aria-label="Aggiorna Gmail"
+                    className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${gmailLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                )}
+                <span
+                  className={`text-xs font-mono font-semibold tabular-nums ${
+                    pendingReplies.total > 0 ? 'text-brand' : 'text-ink-muted'
+                  }`}
+                >
+                  {pendingReplies.total}
+                </span>
+              </div>
             </div>
 
-            {pendingReplies.total === 0 ? (
-              <p className="text-xs text-ink-muted py-2">
-                Nessuna mail o richiesta in attesa di risposta.
+            {gmailLoading && pendingReplies.gmailPreview.length === 0 && pendingReplies.total === 0 ? (
+              <div className="space-y-2 py-1">
+                <div className="h-11 rounded-xl bg-canvas animate-pulse" />
+                <div className="h-11 rounded-xl bg-canvas animate-pulse" />
+              </div>
+            ) : pendingReplies.gmailPreview.length === 0 && pendingReplies.total === 0 ? (
+              <p className="text-xs text-ink-muted py-1">
+                {gmailConnected
+                  ? `Nessuna mail da leggere su ${CASALE_MAILBOX_EMAIL}.`
+                  : `Collega ${CASALE_MAILBOX_EMAIL} per leggere e rispondere qui alle email del Casale.`}
               </p>
             ) : (
               <div className="space-y-2">
+                {pendingReplies.gmailPreview.map((gm) => (
+                  <button
+                    key={gm.id}
+                    type="button"
+                    onClick={() => onNavigate('personal')}
+                    className="w-full text-left p-2.5 rounded-xl bg-canvas hover:border-brand border border-line/70 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-ink truncate">
+                        {gm.subject}
+                      </span>
+                      {gm.isUnread && (
+                        <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-brand/12 text-brand">
+                          Nuova
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-ink-muted line-clamp-1 mt-0.5">
+                      {gm.from} · {gm.snippet}
+                    </div>
+                  </button>
+                ))}
                 {pendingReplies.unreadMsgs.map((msg) => (
                   <button
                     key={msg.id}
@@ -483,19 +584,30 @@ export const OverviewView: React.FC<Props> = ({
                 ))}
               </div>
             )}
+
+            {!gmailConnected && onConnectGmail && (
+              <button
+                type="button"
+                onClick={() => onConnectGmail(CASALE_MAILBOX_EMAIL)}
+                className="w-full py-2 px-3 rounded-xl bg-white border border-[#DADCE0] hover:bg-[#F8FAFC] text-[#1F1F1F] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#0369A1] shrink-0" />
+                Collega {CASALE_MAILBOX_EMAIL}
+              </button>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={() => onNavigate('aps')}
+            onClick={() => onNavigate('personal')}
             className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-canvas hover:bg-accent/10 text-xs font-semibold text-accent transition-colors"
           >
-            <span>Apri mail e messaggi</span>
+            <span>Apri mail & La Mia Pagina</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* 3. Attività da svolgere */}
+        {/* 3. Attività da svolgere (Casale + Google Tasks) */}
         <div className="bg-surface border border-line rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -508,21 +620,63 @@ export const OverviewView: React.FC<Props> = ({
                     Attività da svolgere
                   </h2>
                   <div className="text-[11px] text-ink-muted truncate">
-                    Compiti aperti del Casale
+                    {googleTasksConnected ? 'Casale & Google Tasks' : 'Compiti Casale & Google Tasks'}
                   </div>
                 </div>
               </div>
-              <span className="text-xs font-mono font-semibold text-ink-muted tabular-nums">
-                {openTasks.length}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {googleTasksConnected && onRefreshGoogleTasks && (
+                  <button
+                    type="button"
+                    onClick={onRefreshGoogleTasks}
+                    disabled={googleTasksLoading}
+                    title="Aggiorna Google Tasks"
+                    aria-label="Aggiorna Google Tasks"
+                    className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${googleTasksLoading ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                )}
+                <span className="text-xs font-mono font-semibold text-ink-muted tabular-nums">
+                  {openTasks.length + openGoogleTasks.length}
+                </span>
+              </div>
             </div>
 
-            {openTasks.length === 0 ? (
-              <p className="text-xs text-ink-muted py-2">
-                Nessuna attività da svolgere.
+            {googleTasksLoading && openTasks.length === 0 && openGoogleTasks.length === 0 ? (
+              <div className="space-y-2 py-1">
+                <div className="h-11 rounded-xl bg-canvas animate-pulse" />
+                <div className="h-11 rounded-xl bg-canvas animate-pulse" />
+              </div>
+            ) : openTasks.length === 0 && openGoogleTasks.length === 0 ? (
+              <p className="text-xs text-ink-muted py-1">
+                {googleTasksConnected
+                  ? 'Nessuna attività da svolgere al momento.'
+                  : 'Nessun compito aperto. Collega Google Tasks per vedere qui anche i tuoi elenchi Google.'}
               </p>
             ) : (
               <div className="space-y-2">
+                {openGoogleTasks.map((gt) => (
+                  <button
+                    key={`gtask:${gt.id}`}
+                    type="button"
+                    onClick={() => onNavigate('personal')}
+                    className="w-full text-left p-2.5 rounded-xl bg-canvas hover:border-[#1A73E8] border border-line/70 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-ink truncate">{gt.title}</span>
+                      <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#4285F4]/12 text-[#1A73E8]">
+                        Tasks
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-ink-muted truncate mt-0.5">
+                      {gt.taskListTitle || 'Google Tasks'}
+                      {gt.dueDate ? ` · entro ${gt.dueDate}` : ''}
+                    </div>
+                  </button>
+                ))}
                 {openTasks.map((t) => (
                   <div
                     key={t.id}
@@ -548,14 +702,40 @@ export const OverviewView: React.FC<Props> = ({
                 ))}
               </div>
             )}
+
+            {googleTasksError && (
+              <div className="p-2.5 rounded-xl bg-warn/10 border border-warn/30 text-[11px] text-ink space-y-1">
+                <p className="leading-snug">{googleTasksError}</p>
+                {onConnectGoogleTasks && (
+                  <button
+                    type="button"
+                    onClick={onConnectGoogleTasks}
+                    className="font-semibold text-brand hover:underline"
+                  >
+                    Ricollega Google Tasks
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!googleTasksConnected && !googleTasksError && onConnectGoogleTasks && (
+              <button
+                type="button"
+                onClick={onConnectGoogleTasks}
+                className="w-full py-2 px-3 rounded-xl bg-white border border-[#DADCE0] hover:bg-[#F8FAFC] text-[#1F1F1F] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#1A73E8] shrink-0" />
+                Collega Google Tasks
+              </button>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={() => onNavigate('governance')}
+            onClick={() => onNavigate('personal')}
             className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-canvas hover:bg-warn/10 text-xs font-semibold text-ink transition-colors"
           >
-            <span>Apri bacheca attività</span>
+            <span>Gestisci attività & Google Tasks</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

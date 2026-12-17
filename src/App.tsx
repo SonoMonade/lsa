@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   limit,
@@ -50,8 +51,21 @@ import {
 import {
   fetchSharedGoogleCalendarEvents,
   GoogleCalendarApiError,
+  SHARED_GOOGLE_CALENDAR_ID,
   type GoogleCalendarEvent,
 } from './utils/googleCalendar';
+import {
+  CASALE_MAILBOX_EMAIL,
+  fetchGmailMessages,
+  GmailApiError,
+  type GmailMessageSummary,
+} from './utils/gmailApi';
+import {
+  fetchGoogleTasks,
+  GoogleTasksApiError,
+  type GoogleTaskItem,
+  type GoogleTaskList,
+} from './utils/googleTasksApi';
 import type {
   ApsAccessLog,
   ApsCommunication,
@@ -76,8 +90,10 @@ import type {
   InventoryItem,
   Member,
   NavSection,
+  PersonalPagePrefs,
   PollItem,
   ReimbursementItem,
+  ShoppingItem,
   TaskItem,
   WikiPage,
   WorkspaceSettings,
@@ -87,6 +103,7 @@ import {
   CIRCLES,
   DEFAULT_APS_CONFIG,
   DEFAULT_NAV_LABELS,
+  DEFAULT_PERSONAL_PREFS,
   DEFAULT_SETTINGS,
   getCircleShort,
   getNavLabel,
@@ -94,6 +111,7 @@ import {
   WORKSPACE_ID,
 } from './types';
 import { OverviewView } from './components/OverviewView';
+import { PersonalPageView } from './components/PersonalPageView';
 import { GovernanceView } from './components/GovernanceView';
 import { SpacesView } from './components/SpacesView';
 import { ApsSuiteView } from './components/ApsSuiteView';
@@ -119,6 +137,7 @@ import {
 } from './utils/guestWorkspace';
 
 const BASE_NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'personal', label: 'La Mia Pagina', icon: UserRound },
   { id: 'overview', label: 'Quadro Operativo', icon: LayoutDashboard },
   { id: 'governance', label: 'Governance & Assemblee', icon: Users },
   { id: 'spaces', label: 'Spazi, Calendario & Turni', icon: Calendar },
@@ -168,6 +187,7 @@ export default function App() {
   const [equipment, setEquipment] = useState<EquipmentItem[]>([]);
   const [cashEntries, setCashEntries] = useState<CashEntry[]>([]);
   const [reimbursements, setReimbursements] = useState<ReimbursementItem[]>([]);
+  const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
   const [gasCatalog, setGasCatalog] = useState<GasProduct[]>([]);
   const [gasOrders, setGasOrders] = useState<GasOrder[]>([]);
   const [courses, setCourses] = useState<CourseItem[]>([]);
@@ -184,11 +204,34 @@ export default function App() {
   const [apsDeadlines, setApsDeadlines] = useState<ApsDeadline[]>([]);
   const [cloudSnapshots, setCloudSnapshots] = useState<CloudSnapshot[]>([]);
 
-  // Shared Google Calendar live state (token kept strictly in memory via firebase.ts)
+  // Shared Google Calendar live state (OAuth token kept strictly in memory via firebase.ts; synced events cached in Firestore calendarSync/shared)
   const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(() => getGoogleAccessToken());
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
+  const [googleCalLinkedOnce, setGoogleCalLinkedOnce] = useState(false);
   const [googleCalLoading, setGoogleCalLoading] = useState(false);
   const [googleCalError, setGoogleCalError] = useState<string | null>(null);
+
+  // Personal Page customization preferences (strictly private per user in memberPersonal/{uid})
+  const [personalPrefs, setPersonalPrefs] = useState<PersonalPagePrefs>({
+    ...DEFAULT_PERSONAL_PREFS,
+    ownerId: '',
+  });
+  const [landingAppliedForUid, setLandingAppliedForUid] = useState<string | null>(null);
+
+  // Live Gmail state for info@lsacentocelle.it (OAuth token strictly in memory; zero emails stored in Firestore)
+  const [gmailMessages, setGmailMessages] = useState<GmailMessageSummary[]>([]);
+  const [gmailConnectedEmail, setGmailConnectedEmail] = useState('');
+  const [gmailLoading, setGmailLoading] = useState(false);
+  const [gmailError, setGmailError] = useState<string | null>(null);
+  const [gmailFilterMode, setGmailFilterMode] = useState<'casale' | 'unread' | 'inbox'>('casale');
+
+  // Live Google Tasks state (OAuth token strictly in memory; zero tasks cached in storage)
+  const [googleTaskLists, setGoogleTaskLists] = useState<GoogleTaskList[]>([]);
+  const [googleTasks, setGoogleTasks] = useState<GoogleTaskItem[]>([]);
+  const [selectedGoogleTaskListId, setSelectedGoogleTaskListId] = useState<string>('');
+  const [googleTasksIncludeCompleted, setGoogleTasksIncludeCompleted] = useState(false);
+  const [googleTasksLoading, setGoogleTasksLoading] = useState(false);
+  const [googleTasksError, setGoogleTasksError] = useState<string | null>(null);
 
   const closeEnrollmentMode = () => {
     setEnrollmentMode(false);
@@ -290,6 +333,15 @@ export default function App() {
         clearGoogleAccessToken();
         setGoogleEvents([]);
         setGoogleCalError(null);
+        setGmailMessages([]);
+        setGmailConnectedEmail('');
+        setGmailError(null);
+        setGoogleTaskLists([]);
+        setGoogleTasks([]);
+        setSelectedGoogleTaskListId('');
+        setGoogleTasksError(null);
+        setPersonalPrefs({ ...DEFAULT_PERSONAL_PREFS, ownerId: '' });
+        setLandingAppliedForUid(null);
         return;
       }
 
@@ -298,10 +350,19 @@ export default function App() {
       saveGuestModeFlag(false);
 
       try {
-        let userIsAdmin = nextUser.email === BOOTSTRAPPED_ADMIN_EMAIL;
+        const lowerEmail = (nextUser.email || '').trim().toLowerCase();
+        let userIsAdmin = lowerEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
         if (!userIsAdmin) {
           const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
           userIsAdmin = adminSnap.exists();
+        }
+        if (!userIsAdmin && lowerEmail) {
+          try {
+            const whitelistSnap = await getDoc(doc(db, 'adminWhitelist', lowerEmail));
+            userIsAdmin = whitelistSnap.exists();
+          } catch {
+            // Non-blocking if email is not in whitelist
+          }
         }
         setIsAdmin(userIsAdmin);
 
@@ -324,6 +385,25 @@ export default function App() {
           const data = snap.data() as Partial<Member>;
           setMemberApproved(userIsAdmin || Boolean(data.isActive));
         }
+
+        // Save user's Google email in isolated PII doc so Admins can verify who requested access
+        try {
+          const privRef = doc(db, 'memberPrivate', nextUser.uid);
+          const privSnap = await getDoc(privRef);
+          if (!privSnap.exists()) {
+            await setDoc(privRef, {
+              ownerId: nextUser.uid,
+              email: (nextUser.email || '').slice(0, 120),
+              phone: '',
+              cardNumber: '',
+              cardExpiry: '',
+              emergencyNote: '',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch {
+          // Non-blocking: private record can also be created later from profile/admin
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `members/${nextUser.uid}`);
       } finally {
@@ -334,6 +414,7 @@ export default function App() {
   }, []);
 
   // Load events from the shared Google Calendar whenever an in-memory access token is active
+  // and persist the non-secret event snapshot to Firestore so it stays visible without reconnecting every time
   const refreshGoogleCalendar = async (tokenOverride?: string | null) => {
     const activeToken = tokenOverride ?? googleAccessToken;
     if (!activeToken) return;
@@ -342,10 +423,42 @@ export default function App() {
     try {
       const items = await fetchSharedGoogleCalendarEvents(activeToken);
       setGoogleEvents(items);
+      setGoogleCalLinkedOnce(true);
+      if (auth.currentUser && (memberApproved || isAdmin)) {
+        try {
+          const compactEvents = items.slice(0, 150).map((ev) => ({
+            id: ev.id,
+            summary: ev.summary.slice(0, 160),
+            description: ev.description.slice(0, 400),
+            location: ev.location.slice(0, 140),
+            htmlLink: ev.htmlLink.slice(0, 300),
+            date: ev.date,
+            startTime: ev.startTime,
+            endTime: ev.endTime,
+            isAllDay: ev.isAllDay,
+            startIso: ev.startIso,
+            endIso: ev.endIso,
+            status: ev.status,
+          }));
+          await setDoc(doc(db, 'calendarSync', 'shared'), {
+            calendarId: SHARED_GOOGLE_CALENDAR_ID,
+            events: compactEvents,
+            syncedByName: (
+              auth.currentUser.displayName ||
+              auth.currentUser.email?.split('@')[0] ||
+              'Volontario'
+            ).slice(0, 80),
+            workspaceId: WORKSPACE_ID,
+            updatedBy: auth.currentUser.uid,
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Non-blocking: live events are already rendered in memory
+        }
+      }
     } catch (err) {
       if (err instanceof GoogleCalendarApiError && err.status === 401) {
         clearGoogleAccessToken();
-        setGoogleEvents([]);
         setGoogleCalError(err.message);
       } else {
         setGoogleCalError(
@@ -358,12 +471,108 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!googleAccessToken) return;
+    void refreshGoogleCalendar(googleAccessToken);
+  }, [googleAccessToken, memberApproved, isAdmin]);
+
+  // Load live Gmail messages for info@lsacentocelle.it whenever an in-memory Google token is active
+  const refreshGmail = async (
+    tokenOverride?: string | null,
+    filterOverride?: 'casale' | 'unread' | 'inbox',
+    searchQuery?: string
+  ) => {
+    const activeToken = tokenOverride ?? googleAccessToken;
+    if (!activeToken) return;
+    const activeFilter = filterOverride ?? gmailFilterMode;
+    setGmailLoading(true);
+    setGmailError(null);
+    try {
+      const { connectedEmail, messages } = await fetchGmailMessages(activeToken, {
+        filterMode: activeFilter,
+        mailboxAddress: personalPrefs.mailboxAddress || CASALE_MAILBOX_EMAIL,
+        searchQuery,
+        maxResults: 18,
+      });
+      if (connectedEmail) setGmailConnectedEmail(connectedEmail);
+      setGmailMessages(messages);
+    } catch (err) {
+      if (err instanceof GmailApiError && err.status === 401) {
+        clearGoogleAccessToken();
+        setGmailMessages([]);
+        setGmailConnectedEmail('');
+        setGmailError(err.message);
+      } else {
+        setGmailError(
+          err instanceof Error
+            ? err.message
+            : `Impossibile caricare le email di ${CASALE_MAILBOX_EMAIL}.`
+        );
+      }
+    } finally {
+      setGmailLoading(false);
+    }
+  };
+
+  useEffect(() => {
     if (!googleAccessToken) {
-      setGoogleEvents([]);
+      setGmailMessages([]);
+      setGmailConnectedEmail('');
       return;
     }
-    void refreshGoogleCalendar(googleAccessToken);
-  }, [googleAccessToken]);
+    void refreshGmail(googleAccessToken, gmailFilterMode);
+  }, [googleAccessToken, gmailFilterMode]);
+
+  // Load live Google Tasks whenever an in-memory Google access token is active
+  const refreshGoogleTasks = async (
+    tokenOverride?: string | null,
+    listIdOverride?: string,
+    includeCompletedOverride?: boolean
+  ) => {
+    const activeToken = tokenOverride ?? googleAccessToken;
+    if (!activeToken) return;
+    setGoogleTasksLoading(true);
+    setGoogleTasksError(null);
+    try {
+      const result = await fetchGoogleTasks(activeToken, {
+        taskListId: listIdOverride ?? (selectedGoogleTaskListId || undefined),
+        includeCompleted: includeCompletedOverride ?? googleTasksIncludeCompleted,
+        maxResults: 50,
+      });
+      setGoogleTaskLists(result.lists);
+      if (result.activeListId && result.activeListId !== selectedGoogleTaskListId) {
+        setSelectedGoogleTaskListId(result.activeListId);
+      }
+      setGoogleTasks(result.tasks);
+    } catch (err) {
+      if (err instanceof GoogleTasksApiError && err.status === 401) {
+        clearGoogleAccessToken();
+        setGoogleTaskLists([]);
+        setGoogleTasks([]);
+        setGoogleTasksError(err.message);
+      } else {
+        setGoogleTasksError(
+          err instanceof Error
+            ? err.message
+            : 'Impossibile caricare gli elenchi di Google Tasks.'
+        );
+      }
+    } finally {
+      setGoogleTasksLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!googleAccessToken) {
+      setGoogleTaskLists([]);
+      setGoogleTasks([]);
+      return;
+    }
+    void refreshGoogleTasks(
+      googleAccessToken,
+      selectedGoogleTaskListId || undefined,
+      googleTasksIncludeCompleted
+    );
+  }, [googleAccessToken, selectedGoogleTaskListId, googleTasksIncludeCompleted]);
 
   // Guest Mode starts completely empty (no pre-inserted data)
   useEffect(() => {
@@ -379,6 +588,7 @@ export default function App() {
     setEquipment(empty.equipment);
     setCashEntries(empty.cashEntries);
     setReimbursements(empty.reimbursements);
+    setShoppingItems(empty.shoppingItems);
     setGasCatalog(empty.gasCatalog);
     setGasOrders(empty.gasOrders);
     setCourses(empty.courses);
@@ -447,6 +657,88 @@ export default function App() {
     return unsub;
   }, [authReady, uid, memberReady, isAdmin]);
 
+  // Real-time private Personal Page preferences listener (memberPersonal/{uid})
+  useEffect(() => {
+    if (!authReady || !uid || !memberReady || (!memberApproved && !isAdmin)) {
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'memberPersonal', uid),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Partial<PersonalPagePrefs>;
+          const merged: PersonalPagePrefs = {
+            ...DEFAULT_PERSONAL_PREFS,
+            ...data,
+            ownerId: uid,
+            pinnedShortcuts: Array.isArray(data.pinnedShortcuts)
+              ? data.pinnedShortcuts
+              : DEFAULT_PERSONAL_PREFS.pinnedShortcuts,
+          };
+          setPersonalPrefs(merged);
+          if (landingAppliedForUid !== uid) {
+            setLandingAppliedForUid(uid);
+            if (merged.defaultLanding === 'personal') {
+              setSection('personal');
+            }
+          }
+        } else {
+          setPersonalPrefs({ ...DEFAULT_PERSONAL_PREFS, ownerId: uid });
+          if (landingAppliedForUid !== uid) {
+            setLandingAppliedForUid(uid);
+          }
+        }
+      },
+      () => {
+        // Non-blocking: default personal prefs remain active
+      }
+    );
+    return unsub;
+  }, [authReady, uid, memberReady, memberApproved, isAdmin, landingAppliedForUid]);
+
+  // One-time silent cleanup of any legacy fictitious seed-* demo documents when Admin opens the app
+  useEffect(() => {
+    if (!authReady || !uid || !memberReady || !isAdmin) return;
+    const PURGE_FLAG = 'lsa_legacy_seed_purged_v1';
+    try {
+      if (localStorage.getItem(PURGE_FLAG) === '1') return;
+    } catch {
+      // ignore storage restrictions
+    }
+    const legacySeedDocs: [string, string][] = [
+      ['assemblies', 'seed-assemblea-1'],
+      ['events', 'seed-evento-biosteria'],
+      ['events', 'seed-evento-mercato'],
+      ['inventoryItems', 'seed-inv-birra'],
+      ['inventoryItems', 'seed-inv-mozzarella'],
+      ['equipment', 'seed-eq-audio'],
+      ['cashEntries', 'seed-cash-1'],
+      ['gasCatalog', 'seed-gas-olio'],
+      ['wikiPages', 'seed-wiki-apertura'],
+      ['wikiPages', 'seed-wiki-spina'],
+    ];
+    void (async () => {
+      try {
+        await Promise.all(
+          legacySeedDocs.map(async ([colName, docId]) => {
+            try {
+              await deleteDoc(doc(db, colName, docId));
+            } catch {
+              // Ignore if document does not exist
+            }
+          })
+        );
+        try {
+          localStorage.setItem(PURGE_FLAG, '1');
+        } catch {
+          // ignore
+        }
+      } catch {
+        // ignore non-critical cleanup errors
+      }
+    })();
+  }, [authReady, uid, memberReady, isAdmin]);
+
   // Real-time collective listeners (only attached once Admin or approved collective member)
   useEffect(() => {
     if (!authReady || !uid || !memberReady || !memberApproved) {
@@ -461,6 +753,7 @@ export default function App() {
         setEquipment([]);
         setCashEntries([]);
         setReimbursements([]);
+        setShoppingItems([]);
         setGasCatalog([]);
         setGasOrders([]);
         setCourses([]);
@@ -496,11 +789,27 @@ export default function App() {
       sub<EquipmentItem>('equipment', setEquipment, 80),
       sub<CashEntry>('cashEntries', setCashEntries, 100),
       sub<ReimbursementItem>('reimbursements', setReimbursements, 60),
+      sub<ShoppingItem>('shoppingItems', setShoppingItems, 100),
       sub<GasProduct>('gasCatalog', setGasCatalog, 80),
       sub<GasOrder>('gasOrders', setGasOrders, 100),
       sub<CourseItem>('courses', setCourses, 40),
       sub<WikiPage>('wikiPages', setWikiPages, 60),
       sub<AuditLogItem>('auditLogs', setAuditLogs, 40),
+      onSnapshot(
+        doc(db, 'calendarSync', 'shared'),
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as { events?: GoogleCalendarEvent[] };
+            setGoogleCalLinkedOnce(true);
+            if (!getGoogleAccessToken() && Array.isArray(data.events)) {
+              setGoogleEvents(data.events);
+            }
+          }
+        },
+        () => {
+          // Non-blocking: live token fetch works even if cache doc doesn't exist yet
+        }
+      ),
     ];
 
     return () => {
@@ -737,6 +1046,97 @@ export default function App() {
       const msg = err instanceof Error ? err.message : 'Collegamento a Google Calendar annullato o bloccato.';
       setGoogleCalError(msg);
       notify('Collegamento Google Calendar non completato.');
+    }
+  };
+
+  const handleConnectGmail = async (loginHint: string = CASALE_MAILBOX_EMAIL) => {
+    setAuthError('');
+    setGmailError(null);
+    try {
+      const res = await signInWithGoogle(loginHint);
+      if (res?.user) {
+        setSessionUnlocked(true);
+        saveSessionUnlocked(true);
+        const token = getGoogleAccessToken();
+        if (token) {
+          notify(`Casella Gmail (${loginHint || res.user.email}) collegata.`);
+          void refreshGmail(token, gmailFilterMode);
+        } else {
+          setGmailError(
+            'Accesso completato, ma manca il permesso Gmail. Riprova spuntando l’accesso alla posta.'
+          );
+        }
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : `Collegamento a ${CASALE_MAILBOX_EMAIL} non completato.`;
+      setGmailError(msg);
+      notify('Collegamento Gmail non completato.');
+    }
+  };
+
+  const handleConnectGoogleTasks = async () => {
+    setAuthError('');
+    setGoogleTasksError(null);
+    try {
+      const res = await signInWithGoogle();
+      if (res?.user) {
+        setSessionUnlocked(true);
+        saveSessionUnlocked(true);
+        const token = getGoogleAccessToken();
+        if (token) {
+          notify('Google Tasks collegato e sincronizzato.');
+          void refreshGoogleTasks(token, selectedGoogleTaskListId || undefined, googleTasksIncludeCompleted);
+        } else {
+          setGoogleTasksError(
+            'Accesso completato, ma manca il permesso Google Tasks. Riprova concedendo l’accesso alle attività.'
+          );
+        }
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Collegamento a Google Tasks non completato.';
+      setGoogleTasksError(msg);
+      notify('Collegamento Google Tasks non completato.');
+    }
+  };
+
+  const handleSavePersonalPrefs = async (
+    next: Omit<PersonalPagePrefs, 'ownerId' | 'updatedAt'>
+  ) => {
+    const cleanPayload: PersonalPagePrefs = {
+      ...DEFAULT_PERSONAL_PREFS,
+      ...next,
+      ownerId: user?.uid || GUEST_UID,
+    };
+    setPersonalPrefs(cleanPayload);
+    if (!user) {
+      notify('Preferenze salvate nella sessione locale.');
+      return;
+    }
+    try {
+      await setDoc(doc(db, 'memberPersonal', user.uid), {
+        ownerId: user.uid,
+        customTitle:
+          cleanPayload.customTitle.trim().slice(0, 80) || DEFAULT_PERSONAL_PREFS.customTitle,
+        customSubtitle: cleanPayload.customSubtitle.trim().slice(0, 140),
+        accentTheme: cleanPayload.accentTheme,
+        defaultLanding: cleanPayload.defaultLanding,
+        mailboxAddress:
+          cleanPayload.mailboxAddress.trim().slice(0, 120) || CASALE_MAILBOX_EMAIL,
+        showMailWidget: cleanPayload.showMailWidget,
+        showCalendarWidget: cleanPayload.showCalendarWidget,
+        showTasksWidget: cleanPayload.showTasksWidget,
+        showShiftsWidget: cleanPayload.showShiftsWidget,
+        showShoppingWidget: cleanPayload.showShoppingWidget,
+        showNotesWidget: cleanPayload.showNotesWidget,
+        personalNotes: cleanPayload.personalNotes.slice(0, 4000),
+        pinnedShortcuts: cleanPayload.pinnedShortcuts.slice(0, 10),
+        updatedAt: serverTimestamp(),
+      });
+      notify('La Mia Pagina personalizzata e salvata.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `memberPersonal/${user.uid}`);
     }
   };
 
@@ -1068,6 +1468,15 @@ export default function App() {
   const effectiveReady = isGuest || memberReady;
   const pendingAccessCount = isAdmin ? members.filter((m) => !m.isActive).length : 0;
 
+  // Wait cleanly while verifying account approval before showing the workspace
+  if (!isGuest && user && !memberReady) {
+    return (
+      <div className="min-h-dvh bg-canvas flex items-center justify-center p-6">
+        <div className="text-sm text-ink-muted">Verifica autorizzazione account in corso...</div>
+      </div>
+    );
+  }
+
   // Approval Gate: Block new non-admin Google accounts until an Admin approves them
   if (!isGuest && user && memberReady && !memberApproved && !isAdmin) {
     return (
@@ -1087,7 +1496,7 @@ export default function App() {
             </p>
             <p className="text-xs text-ink-muted leading-relaxed">
               Per tutelare i dati del Casale, i nuovi account vengono attivati manualmente da un Admin in{' '}
-              <strong>Admin & Back-End → Utenti & Ruoli</strong>. Appena verrai approvato, questa pagina si sbloccherà in automatico.
+              <strong>Admin & Back-End → Utenti, Admin & Tessere</strong>. Appena verrai approvato, questa pagina si sbloccherà in automatico.
             </p>
           </div>
 
@@ -1499,6 +1908,73 @@ export default function App() {
             </div>
           ) : (
             <>
+              {section === 'personal' && (
+                <PersonalPageView
+                  userUid={activeUserUid}
+                  userName={userName}
+                  userEmail={userEmail}
+                  isAdmin={isAdmin}
+                  isGuest={isGuest}
+                  prefs={personalPrefs}
+                  events={events}
+                  googleEvents={googleEvents}
+                  googleCalConnected={Boolean(googleAccessToken) || googleCalLinkedOnce}
+                  googleCalLoading={googleCalLoading}
+                  tasks={tasks}
+                  shoppingItems={shoppingItems}
+                  googleAccessToken={googleAccessToken}
+                  gmailMessages={gmailMessages}
+                  gmailConnectedEmail={gmailConnectedEmail}
+                  gmailLoading={gmailLoading}
+                  gmailError={gmailError}
+                  gmailFilterMode={gmailFilterMode}
+                  googleTaskLists={googleTaskLists}
+                  googleTasks={googleTasks}
+                  selectedGoogleTaskListId={selectedGoogleTaskListId}
+                  googleTasksIncludeCompleted={googleTasksIncludeCompleted}
+                  googleTasksLoading={googleTasksLoading}
+                  googleTasksError={googleTasksError}
+                  onChangeGmailFilter={(mode) => setGmailFilterMode(mode)}
+                  onRefreshGmail={(searchQuery) => {
+                    if (googleAccessToken) {
+                      void refreshGmail(googleAccessToken, gmailFilterMode, searchQuery);
+                    } else {
+                      void handleConnectGmail(CASALE_MAILBOX_EMAIL);
+                    }
+                  }}
+                  onConnectGmail={(hint) => {
+                    void handleConnectGmail(hint || CASALE_MAILBOX_EMAIL);
+                  }}
+                  onSelectGoogleTaskList={(listId) => setSelectedGoogleTaskListId(listId)}
+                  onToggleGoogleTasksCompleted={(next) => setGoogleTasksIncludeCompleted(next)}
+                  onRefreshGoogleTasks={() => {
+                    if (googleAccessToken) {
+                      void refreshGoogleTasks(
+                        googleAccessToken,
+                        selectedGoogleTaskListId || undefined,
+                        googleTasksIncludeCompleted
+                      );
+                    } else {
+                      void handleConnectGoogleTasks();
+                    }
+                  }}
+                  onConnectGoogleTasks={() => {
+                    void handleConnectGoogleTasks();
+                  }}
+                  onConnectGoogleCalendar={handleConnectGoogleCalendar}
+                  onRefreshGoogleCalendar={() => {
+                    if (googleAccessToken) {
+                      void refreshGoogleCalendar();
+                    } else {
+                      void handleConnectGoogleCalendar();
+                    }
+                  }}
+                  onSavePrefs={handleSavePersonalPrefs}
+                  onNavigate={setSection}
+                  onNotify={notify}
+                />
+              )}
+
               {section === 'overview' && (
                 <OverviewView
                   userUid={activeUserUid}
@@ -1508,12 +1984,21 @@ export default function App() {
                   settings={settings}
                   events={events}
                   googleEvents={googleEvents}
-                  googleCalConnected={Boolean(googleAccessToken)}
+                  googleCalConnected={Boolean(googleAccessToken) || googleCalLinkedOnce}
                   googleCalLoading={googleCalLoading}
                   googleCalError={googleCalError}
+                  gmailMessages={gmailMessages}
+                  gmailConnected={Boolean(googleAccessToken)}
+                  gmailConnectedEmail={gmailConnectedEmail}
+                  gmailLoading={gmailLoading}
+                  googleTasks={googleTasks}
+                  googleTasksConnected={Boolean(googleAccessToken)}
+                  googleTasksLoading={googleTasksLoading}
+                  googleTasksError={googleTasksError}
                   inventory={inventory}
                   tasks={tasks}
                   cashEntries={cashEntries}
+                  shoppingPendingCount={shoppingItems.filter((s) => s.status === 'da_comprare').length}
                   assemblies={assemblies}
                   wikiPages={wikiPages}
                   apsPrivateMessages={apsPrivateMessages}
@@ -1521,7 +2006,37 @@ export default function App() {
                   pendingAccessCount={pendingAccessCount}
                   onNavigate={setSection}
                   onConnectGoogleCalendar={handleConnectGoogleCalendar}
-                  onRefreshGoogleCalendar={() => void refreshGoogleCalendar()}
+                  onRefreshGoogleCalendar={() => {
+                    if (googleAccessToken) {
+                      void refreshGoogleCalendar();
+                    } else {
+                      void handleConnectGoogleCalendar();
+                    }
+                  }}
+                  onConnectGmail={(hint) => {
+                    void handleConnectGmail(hint || CASALE_MAILBOX_EMAIL);
+                  }}
+                  onRefreshGmail={() => {
+                    if (googleAccessToken) {
+                      void refreshGmail(googleAccessToken, gmailFilterMode);
+                    } else {
+                      void handleConnectGmail(CASALE_MAILBOX_EMAIL);
+                    }
+                  }}
+                  onConnectGoogleTasks={() => {
+                    void handleConnectGoogleTasks();
+                  }}
+                  onRefreshGoogleTasks={() => {
+                    if (googleAccessToken) {
+                      void refreshGoogleTasks(
+                        googleAccessToken,
+                        selectedGoogleTaskListId || undefined,
+                        googleTasksIncludeCompleted
+                      );
+                    } else {
+                      void handleConnectGoogleTasks();
+                    }
+                  }}
                   onOpenCloudSave={() => setCloudModalOpen(true)}
                   onOpenKiosk={() => setKioskMode(true)}
                   onNotify={notify}
@@ -1556,7 +2071,13 @@ export default function App() {
                   googleCalLoading={googleCalLoading}
                   googleCalError={googleCalError}
                   onConnectGoogleCalendar={handleConnectGoogleCalendar}
-                  onRefreshGoogleCalendar={() => void refreshGoogleCalendar()}
+                  onRefreshGoogleCalendar={() => {
+                    if (googleAccessToken) {
+                      void refreshGoogleCalendar();
+                    } else {
+                      void handleConnectGoogleCalendar();
+                    }
+                  }}
                   onNotify={notify}
                 />
               )}
@@ -1600,8 +2121,10 @@ export default function App() {
                 <EconomyView
                   userUid={activeUserUid}
                   userName={userName}
+                  members={members}
                   cashEntries={cashEntries}
                   reimbursements={reimbursements}
+                  shoppingItems={shoppingItems}
                   gasCatalog={gasCatalog}
                   gasOrders={gasOrders}
                   courses={courses}
@@ -1683,8 +2206,8 @@ export default function App() {
       >
         <div className="grid grid-cols-5 h-14 max-w-lg mx-auto">
           {[
+            { id: 'personal' as NavSection, label: 'Mia Pagina', icon: UserRound },
             { id: 'overview' as NavSection, label: 'Home', icon: LayoutDashboard },
-            { id: 'governance' as NavSection, label: 'Assemblee', icon: Users },
             { id: 'spaces' as NavSection, label: 'Calendario', icon: Calendar },
             { id: 'aps' as NavSection, label: 'APS', icon: BadgeCheck },
           ].map(({ id, label, icon: Icon }) => {

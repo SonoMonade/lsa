@@ -20,6 +20,10 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
+const firestoreDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-c274c728-b1f5-4801-b892-3ae70f011c0e';
+
 function createFirestore(): Firestore {
   try {
     return initializeFirestore(
@@ -29,10 +33,10 @@ function createFirestore(): Firestore {
           tabManager: persistentMultipleTabManager(),
         }),
       },
-      firebaseConfig.firestoreDatabaseId
+      firestoreDatabaseId
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return getFirestore(app, firestoreDatabaseId);
   }
 }
 
@@ -53,6 +57,10 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/drive.photos.readonly',
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/drive.scripts',
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/tasks',
+  'https://www.googleapis.com/auth/tasks.readonly',
 ] as const;
 
 export const auth = getAuth(app);
@@ -84,9 +92,17 @@ export function clearGoogleAccessToken(): void {
   setCachedGoogleAccessToken(null);
 }
 
-export async function signInWithGoogle() {
+export async function signInWithGoogle(loginHint?: string) {
+  const provider = new GoogleAuthProvider();
+  WORKSPACE_SCOPES.forEach((scope) => provider.addScope(scope));
+  provider.setCustomParameters(
+    loginHint
+      ? { prompt: 'select_account', login_hint: loginHint }
+      : { prompt: 'select_account' }
+  );
+
   try {
-    const result = await signInWithPopup(auth, googleProvider);
+    const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (credential?.accessToken) {
       setCachedGoogleAccessToken(credential.accessToken);
@@ -99,7 +115,7 @@ export async function signInWithGoogle() {
       code === 'auth/operation-not-supported-in-this-environment' ||
       code === 'auth/web-storage-unsupported'
     ) {
-      await signInWithRedirect(auth, googleProvider);
+      await signInWithRedirect(auth, provider);
       return null;
     }
     throw err;
